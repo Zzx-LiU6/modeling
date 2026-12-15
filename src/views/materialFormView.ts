@@ -103,8 +103,27 @@ export function renderMaterialForm(
     type: "text",
     placeholder: "用逗号分隔，例如：音乐, 吉他, 粉丝",
   });
-  tagInput.value = (editing?.tags ?? []).join(", ");
-  tagGroup.appendChild(tagInput);
+  // Some imported tags cannot round-trip through a comma-separated input.
+  // Keep those lists intact and let the user explicitly remove individual tags.
+  const tags = editing?.tags ?? [];
+  const separate = (s: string) => /[,\r\n]/.test(s) || s !== s.trim();
+  const retained = tags.some(separate) || new Set(tags).size !== tags.length ? [...tags] : [];
+  const retainedList = el("div", { class: "source-hints" });
+  function renderRetained() {
+    clear(retainedList);
+    retainedList.hidden = !retained.length;
+    retained.forEach((tag, i) => {
+      const remove = el("button", { type: "button", class: "source-chip", "aria-label": "移除标签 " + tag }, [tag + " ×"]);
+      remove.addEventListener("click", () => {
+        retained.splice(i, 1);
+        renderRetained();
+      });
+      retainedList.appendChild(remove);
+    });
+  }
+  renderRetained();
+  tagInput.value = retained.length ? "" : tags.join(", ");
+  tagGroup.append(retainedList, tagInput);
 
   const allTags = store.getAllTags();
   if (allTags.length > 0) {
@@ -115,6 +134,12 @@ export function renderMaterialForm(
     for (const t of allTags.slice(0, 20)) {
       const chip = el("button", { type: "button", class: "source-chip" }, [t]);
       chip.addEventListener("click", () => {
+        if (retained.includes(t)) return;
+        if (separate(t)) {
+          retained.push(t);
+          renderRetained();
+          return;
+        }
         const current = tagInput.value
           .split(",")
           .map((x) => x.trim())
@@ -182,10 +207,12 @@ export function renderMaterialForm(
     ["＋ 新建人物"]
   );
   quickCreateBtn.addEventListener("click", () => {
-    showPersonQuickCreate(({ name, type }) => {
-      const person = store.addPerson({ name, type });
+    showPersonQuickCreate(async ({ name, type }) => {
+      const person = await store.addPerson({ name, type }, true);
+      if (!person) return false;
       selectedPersonIds.add(person.id);
       renderPersonChips();
+      return true;
     });
   });
   personGroup.appendChild(quickCreateBtn);
@@ -203,6 +230,7 @@ export function renderMaterialForm(
     placeholder: "直接粘贴完整原文，不要求先总结。",
   });
   contentInput.value = editing?.content ?? "";
+  const initialContent = contentInput.value;
   contentGroup.appendChild(contentInput);
   form.appendChild(contentGroup);
 
@@ -227,18 +255,19 @@ export function renderMaterialForm(
   buttons.appendChild(cancel);
   form.appendChild(buttons);
 
-  form.addEventListener("submit", (e) => {
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
     errorBox.style.display = "none";
     const title = titleInput.value.trim();
     const source = sourceInput.value.trim();
-    const body = contentInput.value;
+    // A textarea converts CRLF to LF, even if only the title was edited.
+    const body = editing && contentInput.value === initialContent ? editing.content : contentInput.value;
     if (!title) {
       errorBox.textContent = "请填写标题。";
       errorBox.style.display = "block";
       return;
     }
-    if (!source) {
+    if (!source && editing?.source !== "") {
       errorBox.textContent = "请填写来源。";
       errorBox.style.display = "block";
       return;
@@ -249,25 +278,24 @@ export function renderMaterialForm(
       return;
     }
 
-    const tags = tagInput.value
-      .split(",")
-      .map((x) => x.trim())
-      .filter(Boolean);
+    const typed = new Set(tagInput.value.split(",").map(t => t.trim()).filter(Boolean));
+    for (const tag of retained) typed.delete(tag);
 
     const input = {
       date: dateInput.value || todayISO(),
       source,
       title,
       content: body,
-      tags,
+      tags: [...retained, ...typed],
       personIds: Array.from(selectedPersonIds),
     };
 
     if (editing) {
-      store.updateMaterial(editing.id, input);
+      if (!await store.updateMaterial(editing.id, input)) return;
       navigate(`/materials/${encodeURIComponent(editing.id)}`);
     } else {
-      const material = store.addMaterial(input);
+      const material = await store.addMaterial(input);
+      if (!material) return;
       navigate(`/materials/${encodeURIComponent(material.id)}`);
     }
   });

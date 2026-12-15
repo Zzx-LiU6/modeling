@@ -3,6 +3,7 @@ import "./styles/layout.css";
 import "./styles/components.css";
 
 import { parseHash, onRouteChange, navigate, type Route } from "./router";
+import { mountMessages, renderStartup } from "./components/dataSafety";
 import { store } from "./store";
 import { clear } from "./utils/dom";
 import { renderHome } from "./views/homeView";
@@ -27,29 +28,11 @@ import { showOnboardingExample } from "./components/onboardingExample";
 const app = document.getElementById("app");
 if (!app) throw new Error("#app not found");
 
-function showBanner(
-  kind: "error" | "notice",
-  message: string,
-  onClose?: () => void
-): void {
-  const banner = document.createElement("div");
-  banner.className = `banner banner-${kind}`;
-  const text = document.createElement("span");
-  text.textContent = message;
-  banner.appendChild(text);
-  const closeBtn = document.createElement("button");
-  closeBtn.className = "btn btn-icon";
-  closeBtn.textContent = "×";
-  closeBtn.addEventListener("click", () => {
-    banner.remove();
-    onClose?.();
-  });
-  banner.appendChild(closeBtn);
-  app!.appendChild(banner);
-}
+mountMessages(app);
 
 function render(route: Route): void {
   clear(app!);
+  if (renderStartup(app!)) return;
 
   /* 默认每次路由切换滚到顶部 */
   window.scrollTo(0, 0);
@@ -61,12 +44,6 @@ function render(route: Route): void {
     navigate(`/person/${encodeURIComponent(pid)}/new-research`);
     return;
   }
-
-  const err = store.consumeError();
-  if (err) showBanner("error", err);
-
-  const notice = store.consumeNotice();
-  if (notice) showBanner("notice", notice);
 
   switch (route.name) {
     case "home":
@@ -134,7 +111,7 @@ const hasAnyData =
   data.materials.length > 0 ||
   data.analyses.length > 0;
 
-if (!isOnboarded() && !hasAnyData) {
+if ("data" in store.startup && !isOnboarded() && !hasAnyData) {
   showWelcomeModal({
     onStart: () => {
       markOnboarded();

@@ -11,6 +11,8 @@ import {
   downloadJSON,
   validateAppData,
 } from "../core/importExport";
+import { parseLibraryJSON } from "../core/validation";
+import { preview, appendBackups } from "../components/dataSafety";
 import { showModal } from "../components/modal";
 import { renderLayout } from "../components/layout";
 import { renderPersonCard } from "../components/personCard";
@@ -64,25 +66,23 @@ export function renderHome(container: HTMLElement): void {
     const file = fileInput.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      const parsed = parseLibraryJSON(text);
       const result = validateAppData(parsed);
       if (result.errors.length || !result.data) {
         store.setError("导入失败：\n" + result.errors.join("\n"));
         return;
       }
       const data = result.data;
-      const notice = result.notice;
+      if (!fileInput.isConnected) return;
+      const current = store.getData();
       showModal({
         title: "确认导入",
-        message:
-          "导入将替换当前所有数据，且不可撤销。是否继续？" +
-          (notice ? `\n\n${notice}` : ""),
+        message: [file.name, result.notice, preview(current, data)].filter(Boolean).join("\n"),
         confirmText: "替换并导入",
         danger: true,
         onConfirm: () => {
-          store.replaceAll(data);
-          store.setNotice("导入成功。" + (notice ? `（${notice}）` : ""));
+          if (fileInput.isConnected) void store.replaceAll(data, current);
         },
       });
     } catch (e) {
@@ -96,6 +96,7 @@ export function renderHome(container: HTMLElement): void {
   actions.appendChild(fileInput);
 
   content.appendChild(actions);
+  appendBackups(content);
 
   /* ------- 搜索 + 类型筛选 ------- */
   const listWrap = el("div", { class: "home-people-list-wrap" });

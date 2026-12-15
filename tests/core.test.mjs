@@ -9,6 +9,8 @@ const { parseHash } = await server.ssrLoadModule('/src/router.ts');
 const { validateAppData, exportAppData } = await server.ssrLoadModule('/src/core/importExport.ts');
 const storage = await server.ssrLoadModule('/src/core/storage.ts');
 
+const { Store } = await server.ssrLoadModule('/src/store.ts');
+
 const stamp = { createdAt: '2025-01-02T00:00:00Z', updatedAt: '2025-01-02T00:00:00Z' };
 const person = { id: 'p', name: '甲', type: 'friend', ...stamp };
 const material = { id: 'm', date: '2025-01-02', title: '访谈', content: ' 原句\n', source: '笔记',
@@ -118,7 +120,7 @@ test('B03 opening v7 is byte stable and older versions require confirmation', ()
 });
 
 test('B02 failure must not commit candidate to memory', async () => {
-  const { store } = await server.ssrLoadModule('/src/store.ts');
+  const store = new Store();
   localStorage.setItem = () => { throw new Error('quota'); };
   await store.addPerson({ name: '未保存', type: 'other' });
   assert.equal(store.getPeople().length, 0);
@@ -130,4 +132,163 @@ test('B05 stale writer is rejected even with a free lock', async () => {
   const r = await storage.saveData(fixture(), null);
   assert.equal(r.ok, false);
   assert.equal(entries.get(key), 'new snapshot');
+});
+
+test('B02 all write paths roll back on I/O failure, including deletions and replacement', async () => {
+  const original = JSON.stringify(fixture());
+  entries.set(key, original);
+  const s = new Store();
+  const base = s.getData();
+  const writes = [
+    () => s.addPerson(person), () => s.updatePerson('p', { ...person, name: '改名' }),
+    () => s.togglePersonPin('p'), () => s.deletePerson('p'),
+    () => s.addMaterial(material), () => s.updateMaterial('m', { ...material, content: '修订' }),
+    () => s.deleteMaterial('m'), () => s.addAnalysis(analysis),
+    () => s.updateAnalysis('r', { ...analysis, title: '改题' }),
+    () => s.addMaterialsToAnalysis('r', ['m']), () => s.removeMaterialFromAnalysis('r', 'm'),
+    () => s.deleteAnalysis('r'), () => s.replaceAll(fixture(), base),
+  ];
+  let notified = 0;
+  let failed = 0;
+  s.subscribe(() => notified++);
+  s.onMessage = (kind, message, draft) => {
+    assert.equal(kind, 'error');
+    assert.match(message, /write failed/);
+    assert.ok(draft);
+    failed++;
+  };
+  localStorage.setItem = () => { throw new Error('write failed'); };
+  for (const write of writes) {
+    assert.ok(!await write());
+    assert.equal(s.getData(), base);
+    assert.equal(JSON.stringify(base), original);
+    assert.equal(entries.get(key), original);
+  }
+  assert.equal(notified, 0);
+  assert.equal(failed, writes.length);
+});
+
+test('B03 damaged, future, unreadable and pending startup cannot be used as empty libraries', async () => {
+  for (const value of ['', 'null', '{', JSON.stringify(fixture(8)), JSON.stringify(fixture(1))]) {
+    entries.set(key, value);
+    const s = new Store();
+    assert.ok(!await s.addPerson(person));
+    assert.equal(await s.replaceAll(fixture(), s.getData()), false);
+    assert.equal(entries.get(key), value);
+  }
+  localStorage.getItem = () => { throw new Error('denied'); };
+  const s = new Store();
+  assert.equal(s.startup.kind, 'unavailable');
+  assert.ok(!await s.addPerson(person));
+});
+
+test('B03 migration protects raw original first, including failure between writes', async () => {
+  const original = JSON.stringify(fixture(1), null, 2);
+  entries.set(key, original);
+  const s = new Store();
+  const calls = [];
+  localStorage.setItem = (k, v) => {
+    calls.push(k);
+    if (k === key) throw new Error('quota');
+    entries.set(k, v);
+  };
+  assert.equal(await s.confirmMigration(), false);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].startsWith(storage.BACKUP_PREFIX));
+  assert.equal(calls[1], key);
+  assert.equal(entries.get(calls[0]), original);
+  assert.equal(entries.get(key), original);
+  assert.equal(s.startup.kind, 'migration');
+});
+
+test('B03 duplicate ID, unsupported legacy fields or conflicting links abort migration', () => {
+  for (const v of [1, 2, 3, 4, 5, 6, 7]) {
+    const d = fixture(v);
+    const table = v === 1 ? d.observations : d.materials;
+    table.push({ ...table[0] });
+    assert.ok(validateAppData(d).errors.length);
+  }
+  const v1 = fixture(1);
+  v1.observations[0].extra = '未识别的原文';
+  assert.ok(validateAppData(v1).errors.length);
+  const v2 = fixture(2);
+  v2.analyses[0].materialIds = [];
+  assert.ok(validateAppData(v2).errors.length);
+});
+
+test('B05 same-page duplicate submission, outdated import preview and stuck lock', async () => {
+  entries.set(key, JSON.stringify(fixture()));
+  const s = new Store();
+  const base = s.getData();
+  let release;
+  navigator.locks.request = (name, options, run) => new Promise(resolve => {
+    release = () => resolve(run({ name }));
+  });
+  const pending = s.updatePerson('p', { ...person, name: '改名' });
+  assert.equal(await s.deletePerson('p'), false);
+  assert.equal(s.getData(), base);
+  assert.equal(s.getPerson('p').name, '甲');
+  release();
+  assert.equal(await pending, true);
+  assert.equal(await s.replaceAll(fixture(), base), false);
+  assert.equal(s.getAnalysis('r').subjectLabel, '改名');
+  navigator.locks.request = async (_, options, run) => run(null);
+  assert.equal(await s.deleteAnalysis('r'), false);
+  assert.equal(s.getAnalysis('r').id, 'r');
+});
+
+test('B06 invalid candidate never saved, shared materials and nullable subjects survive a round trip', async () => {
+  entries.set(key, JSON.stringify(fixture()));
+  const s = new Store();
+  assert.ok(!await s.addMaterial({ ...material, personIds: ['ghost'] }));
+  assert.equal(s.getMaterials().length, 1);
+  const other = await s.addPerson({ name: '乙', type: 'peer' });
+  await s.updateMaterial('m', { ...material, personIds: ['p', other.id] });
+  await s.addAnalysis({ ...analysis, subjectPersonId: other.id });
+  assert.equal(s.searchMaterials('原句', { personIds: ['p', other.id] }).length, 1);
+  assert.equal(s.getAnalysesForMaterial('m').length, 2);
+  await s.deletePerson('p');
+  assert.deepEqual(s.getMaterial('m').personIds, [other.id]);
+  assert.equal(s.getAnalysis('r').subjectPersonId, null);
+  assert.equal(s.getAnalysis('r').subjectLabel, '甲');
+  await s.deleteMaterial('m');
+  assert.deepEqual(s.getAnalysis('r').materialIds, []);
+  assert.deepEqual(validateAppData(JSON.parse(exportAppData(s.getData()))).data, s.getData());
+});
+
+test('B02 a silent no-op or an unreadable write cannot trigger success', async () => {
+  for (const unreadable of [false, true]) {
+    const s = new Store();
+    let message;
+    s.onMessage = (kind, text, candidate) => { message = { kind, text, candidate }; };
+    localStorage.setItem = (k, v) => {
+      if (unreadable) {
+        entries.set(k, v);
+        localStorage.getItem = () => { throw new Error('blocked'); };
+      }
+    };
+    assert.ok(!await s.addPerson(person));
+    assert.equal(s.getPeople().length, 0);
+    assert.equal(message.kind, 'error');
+    assert.match(message.text, /无法确认/);
+    assert.equal(message.candidate.people[0].name, person.name);
+    assert.equal(entries.has(key), unreadable);
+  }
+});
+
+test('B06 preview counts nested content changes and ignores key order', async () => {
+  const { preview } = await server.ssrLoadModule('/src/components/dataSafety.ts');
+  const before = fixture();
+  const after = fixture();
+  after.analyses[0].evidence[0] = { strength: 4, direction: 'against', function: 'Ne' };
+  assert.match(preview(before, after), /研究：新增 0，变化 0，移除 0/);
+  after.analyses[0].evidence[0].strength = 5;
+  assert.match(preview(before, after), /研究：新增 0，变化 1，移除 0/);
+});
+
+test('B03 numeric overflow in unknown fields must not silently become null', () => {
+  const raw = JSON.stringify(fixture()).replace('"modelSnapshots":[]', '"modelSnapshots":[1e999]');
+  entries.set(key, raw);
+  assert.equal(storage.loadData().kind, 'damaged');
+  assert.equal(entries.get(key), raw);
 });

@@ -144,7 +144,8 @@ class Flows(unittest.TestCase):
     def test_B03_invalid_import_and_cancel(self):
         p = self.page(sample())
         original = raw(p)
-        for value in ['{', {'schemaVersion': 6}, {'schemaVersion': 8}]:
+        for value in ['{', {'schemaVersion': 6}, {'schemaVersion': 8},
+                      json.dumps(sample()).replace('"modelSnapshots": []', '"modelSnapshots": [1e999]')]:
             upload(p, value)
             expect(p.locator('[role=alert]')).to_contain_text('导入失败')
             expect(p.locator('.modal')).to_have_count(0)
@@ -160,6 +161,7 @@ class Flows(unittest.TestCase):
         self.assertEqual(raw(p), original)
         click(p, '备份并迁移')
         expect(p.locator('.person-card-title')).to_have_text('旧档案')
+        p.click('summary')
         self.assertEqual(download(p, '下载原件'), original)
         self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['material_migrated_o1'])
 
@@ -191,6 +193,254 @@ class Flows(unittest.TestCase):
         q.reload()
         self.assertEqual(json.loads(raw(q))['materials'], json.loads(raw(p))['materials'])
         self.assertEqual(json.loads(raw(q))['materials'][0]['tags'], tags)
+
+    def test_B02_inline_and_failed_research(self):
+        p = self.page(route='/materials/new')
+        for k, value in dict(title='尚未保存', source='访谈', content='草稿原文').items():
+            p.fill('#mat-' + k, value)
+        click(p, '＋ 新建人物')
+        p.fill('#quick-person-name', '甲')
+        click(p, '创建并选中')
+        expect(p.locator('.person-chip.active')).to_have_text('甲')
+        expect(p.locator('#mat-content')).to_have_value('草稿原文')
+        click(p, '保存材料')
+        click(p, '＋ 开始一次研究')
+        p.locator('textarea').last.fill('观察草稿')
+        original = raw(p)
+        p.evaluate("""() => {
+            window.write = Storage.prototype.setItem;
+            Storage.prototype.setItem = () => {throw new Error('模拟写入失败')};
+        }""")
+        click(p, '保存研究')
+        expect(p.locator('[role=alert]')).to_contain_text('模拟写入失败')
+        self.assertEqual(raw(p), original)
+        expect(p.locator('textarea').last).to_have_value('观察草稿')
+        backup = download(p, '导出未保存副本')
+        q = self.page()
+        upload(q, backup)
+        click(q, '替换并导入')
+        expect(q.locator('[role=status]')).to_contain_text('导入成功')
+        self.assertEqual(json.loads(raw(q))['analyses'][0]['interpretation'], '观察草稿')
+        p.evaluate('() => { Storage.prototype.setItem = window.write; }')
+        click(p, '保存研究')
+        expect(p.locator('.research-body')).to_have_text('观察草稿')
+        self.assertEqual(len(json.loads(raw(p))['analyses']), 1)
+
+    def test_B02_inline_failure_and_messages(self):
+        p = self.page(route='/materials/new')
+        p.fill('#mat-content', '材料未提交')
+        click(p, '＋ 新建人物')
+        p.fill('#quick-person-name', '人物未保存')
+        p.evaluate("""() => {
+          window.write = Storage.prototype.setItem;
+          Storage.prototype.setItem = () => {throw new Error('拒绝写入')};
+        }""")
+        click(p, '创建并选中')
+        expect(p.locator('.modal .form-error')).to_contain_text('未保存')
+        expect(p.locator('#quick-person-name')).to_have_value('人物未保存')
+        expect(p.locator('#mat-content')).to_have_value('材料未提交')
+        self.assertIsNone(raw(p))
+        p.evaluate('() => { Storage.prototype.setItem = window.write; }')
+        click(p, '创建并选中')
+        expect(p.locator('[role=status]')).to_contain_text('材料尚未保存')
+        expect(p.locator('#mat-content')).to_have_value('材料未提交')
+        p.fill('#mat-title', '临时标题')
+        p.fill('#mat-source', '临时来源')
+        click(p, '保存材料')
+        expect(p.locator('h1')).to_have_text('材料详情')
+        expect(p.locator('[role=status]')).to_contain_text('已保存')
+        p.goto(self.url + '#/research')
+        expect(p.locator('[role=status]')).to_contain_text('已保存')
+
+    def test_B02_reference_failure_and_retry(self):
+        d = sample()
+        d['analyses'] = [dict(id='r', subjectPersonId='p', subjectLabel='小林',
+                              materialIds=['m1'], traits=[], evidence=[], **STAMP)]
+        p = self.page(d, '/analysis/r/add-materials')
+        original = raw(p)
+        p.check('.material-picker input')
+        p.evaluate("""() => {
+          window.write = Storage.prototype.setItem;
+          Storage.prototype.setItem = () => {};
+        }""")
+        click(p, '确认添加')
+        expect(p.locator('[role=alert]')).to_contain_text('无法确认')
+        expect(p.locator('.material-picker input')).to_be_checked()
+        self.assertEqual(raw(p), original)
+        p.evaluate('() => { Storage.prototype.setItem = window.write; }')
+        click(p, '确认添加')
+        expect(p.locator('.research-material-item')).to_have_count(2)
+        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['m1', 'm2'])
+
+    def test_B03_startup_guards_and_export(self):
+        for value in ['{', '{"schemaVersion":8}', '{"schemaVersion":6}', '{"schemaVersion":7}']:
+            p = self.page(value, '/new')
+            expect(p.locator('h1')).to_have_text('本地资料保护模式')
+            expect(p.locator('#person-name')).to_have_count(0)
+            self.assertEqual(download(p, '下载原件'), value)
+            self.assertEqual(raw(p), value)
+            p.close()
+
+    def test_B03_backup_no_space_and_failed_import(self):
+        failure = """() => {
+          window.write = Storage.prototype.setItem;
+          Storage.prototype.setItem = function(k,v) {
+            if(k.startsWith('cognitive-model:original:')) throw new DOMException('备份空间不足','QuotaExceededError');
+            window.write.call(this,k,v);
+          };
+        }"""
+        p = self.page(v1())
+        original = raw(p)
+        p.evaluate(failure)
+        click(p, '备份并迁移')
+        expect(p.locator('[role=alert]')).to_contain_text('备份空间不足')
+        self.assertEqual(raw(p), original)
+        expect(p.locator('h1')).to_have_text('待迁移的本地资料')
+        p.evaluate('() => { Storage.prototype.setItem = window.write; }')
+        click(p, '备份并迁移')
+        expect(p.locator('.person-card-title')).to_have_text('旧档案')
+
+        q = self.page(sample())
+        original = raw(q)
+        q.evaluate(failure)
+        upload(q, v1())
+        click(q, '替换并导入')
+        expect(q.locator('[role=alert]')).to_contain_text('备份空间不足')
+        expect(q.locator('[role=status]')).to_be_empty()
+        self.assertEqual(raw(q), original)
+        expect(q.locator('.person-card-title')).to_have_text('小林')
+        q.evaluate("""() => {
+          Storage.prototype.setItem = function(k,v) {
+            if(k==='cognitive-model:data') throw new Error('备份后写入失败');
+            window.write.call(this,k,v);
+          };
+        }""")
+        upload(q, v1())
+        click(q, '替换并导入')
+        expect(q.locator('[role=alert]')).to_contain_text('备份后写入失败')
+        self.assertEqual(raw(q), original)
+        q.evaluate('() => { Storage.prototype.setItem = window.write; }')
+        upload(q, v1())
+        click(q, '替换并导入')
+        expect(q.locator('[role=status]')).to_contain_text('导入成功')
+        q.click('summary')
+        self.assertEqual(download(q, '下载原件'), original)
+        restored = self.page()
+        upload(restored, download(q, '导出 JSON'))
+        click(restored, '替换并导入')
+        expect(restored.locator('.person-card-title')).to_have_text('旧档案')
+        self.assertEqual(json.loads(raw(restored))['analyses'][0]['materialIds'], ['material_migrated_o1'])
+
+    def test_B04_detached_requires_consent(self):
+        d = sample()
+        d['materials'][0]['id'] = 'material_migrated_1'
+        d['analyses'] = [dict(id='analysis_migrated_1', subjectPersonId='p', subjectLabel='小林',
+                              materialIds=[], traits=[], evidence=[], **STAMP)]
+        p = self.page(d, '/analysis/analysis_migrated_1')
+        original = raw(p)
+        p.click('summary')
+        click(p, '关联这份材料')
+        click(p, '取消')
+        self.assertEqual(raw(p), original)
+        click(p, '关联这份材料')
+        click(p, '确认关联')
+        expect(p.locator('.research-material-item')).to_have_count(1)
+        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['material_migrated_1'])
+
+    def test_B05_stale_edit_and_delete(self):
+        p = self.page(sample(), '/person/p/edit')
+        q = self.page(route='/person/p/edit', context=p.context)
+        r = self.page(route='/person/p', context=p.context)
+        p.fill('#person-name', '先提交')
+        q.fill('#person-name', '待核对')
+        click(p, '保存')
+        expect(p.locator('.person-name')).to_have_text('先提交')
+        current = raw(p)
+        click(q, '保存')
+        expect(q.locator('[role=alert]')).to_contain_text('冲突')
+        expect(q.locator('#person-name')).to_have_value('待核对')
+        self.assertEqual(raw(q), current)
+        click(r, '删除人物')
+        click(r, '删除')
+        expect(r.locator('[role=alert]')).to_contain_text('冲突')
+        expect(r.locator('.person-name')).to_have_text('小林')
+        self.assertEqual(raw(r), current)
+
+    def test_B05_simultaneous(self):
+        # Schedule both submissions before either finishes. Both tabs use real Web Locks.
+        p = self.page(route='/new')
+        q = self.page(route='/new', context=p.context)
+        p.fill('#person-name', '甲')
+        q.fill('#person-name', '乙')
+        when = p.evaluate('Date.now()+350')
+        for tab in (p, q):
+            tab.evaluate("""t => { setTimeout(()=>document.querySelector('form').requestSubmit(), t-Date.now()) }""", when)
+        for tab in (p, q):
+            tab.wait_for_selector('.person-name, .banner-error')
+        winner, loser = (p, q) if p.locator('.person-name').count() else (q, p)
+        expect(loser.locator('[role=alert]')).to_contain_text('冲突')
+        people = json.loads(raw(p))['people']
+        self.assertEqual(len(people), 1)
+        expect(winner.locator('.person-name')).to_have_text(people[0]['name'])
+        self.assertNotEqual(loser.input_value('#person-name'), people[0]['name'])
+
+    def test_B05_exclusion_and_fallback(self):
+        p = self.page(sample(), '/new')
+        original = raw(p)
+        q = self.page(context=p.context)
+        q.evaluate("""() => new Promise(acquired => {
+          navigator.locks.request('cognitive-model:data', () => new Promise(done => {
+            window.release = done; acquired();
+          }));
+        })""")
+        p.fill('#person-name', '等待中')
+        click(p, '创建')
+        expect(p.locator('[role=alert]')).to_contain_text('冲突')
+        self.assertEqual(raw(p), original)
+        q.evaluate('window.release()')
+        click(p, '创建')
+        expect(p.locator('.person-name')).to_have_text('等待中')
+        r = self.page(sample(), '/new', init="Object.defineProperty(navigator,'locks',{value:undefined})")
+        original = raw(r)
+        r.fill('#person-name', '不可覆盖')
+        click(r, '创建')
+        expect(r.locator('[role=alert]')).to_contain_text('Web Locks')
+        self.assertEqual(raw(r), original)
+
+    def test_B05_other_tab_changes_during_import_preview(self):
+        p = self.page(sample())
+        q = self.page(route='/new', context=p.context)
+        upload(p, v1())
+        expect(p.locator('.modal-message')).to_contain_text('移除 2')
+        q.fill('#person-name', '新增人物')
+        click(q, '创建')
+        expect(q.locator('.person-name')).to_have_text('新增人物')
+        current = raw(q)
+        click(p, '替换并导入')
+        expect(p.locator('[role=alert]')).to_contain_text('冲突')
+        self.assertEqual(raw(p), current)
+        self.assertEqual(p.evaluate("Object.keys(localStorage).filter(k=>k.includes(':original:'))"), [])
+
+    def test_B06_old_tags_edited(self):
+        d = sample()
+        tags = ['旧标签' * 21, '含,逗号', '保留', '保留'] + [str(i) for i in range(35)]
+        d['materials'][0].update(tags=tags, source='', content='保留\r\n原文', extra='保留扩展字段')
+        d['modelSnapshots'] = [{'unknown': True}]
+        p = self.page(d, '/materials/m1/edit')
+        p.fill('#mat-title', '更新后的标题')
+        p.fill('#mat-tags', '新标签')
+        click(p, '保存')
+        expect(p.locator('.material-title')).to_have_text('更新后的标题')
+        p.goto(self.url + '#/')
+        q = self.page()
+        upload(q, download(p, '导出 JSON'))
+        click(q, '替换并导入')
+        expect(q.locator('[role=status]')).to_contain_text('导入成功')
+        data = json.loads(raw(q))
+        self.assertEqual(data['materials'][0]['tags'], tags + ['新标签'])
+        self.assertEqual(data['materials'][0]['content'], d['materials'][0]['content'])
+        self.assertEqual(data['materials'][0]['extra'], '保留扩展字段')
+        self.assertEqual(data['modelSnapshots'], d['modelSnapshots'])
 
 
 if __name__ == '__main__':
