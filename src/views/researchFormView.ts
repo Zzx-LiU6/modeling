@@ -590,7 +590,7 @@ export function renderResearchForm(
   rerenderEvidence();
 
   /* 提交 */
-  form.addEventListener("submit", (e) => {
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
     errorBox.style.display = "none";
 
@@ -634,6 +634,7 @@ export function renderResearchForm(
     const excerpt = excerptInput.value.trim() || undefined;
     const interpretation = interpInput.value.trim() || undefined;
     const traits = traitList.map((t) => ({
+      ...t,
       name: t.name.trim(),
       description: t.description?.trim() || undefined,
     }));
@@ -641,7 +642,7 @@ export function renderResearchForm(
 
     try {
       if (isEditing) {
-        store.updateAnalysis(editing!.id, {
+        const saved = await store.updateAnalysis(editing!.id, {
           subjectPersonId,
           title,
           materialIds,
@@ -650,12 +651,13 @@ export function renderResearchForm(
           traits,
           evidence: evidenceList,
         });
+        if (!saved) return;
         navigate(`/analysis/${encodeURIComponent(editing!.id)}`);
       } else {
         if (subjectPersonId === null) {
           throw new Error("创建研究需要选择研究谁。");
         }
-        const created = store.addAnalysis({
+        const created = await store.addAnalysis({
           subjectPersonId,
           title,
           materialIds,
@@ -664,6 +666,7 @@ export function renderResearchForm(
           traits,
           evidence: evidenceList,
         });
+        if (!created) return;
         navigate(`/analysis/${encodeURIComponent(created.id)}`);
       }
     } catch (err) {

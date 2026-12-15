@@ -129,7 +129,7 @@ export function renderPersonForm(
   buttons.appendChild(cancel);
   form.appendChild(buttons);
 
-  form.addEventListener("submit", (e) => {
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = nameInput.value.trim();
     if (!name) {
@@ -146,10 +146,11 @@ export function renderPersonForm(
       gender: genderSelect.value,
     };
     if (editing) {
-      store.updatePerson(editing.id, input);
+      if (!await store.updatePerson(editing.id, input)) return;
       navigate(`/person/${encodeURIComponent(editing.id)}`);
     } else {
-      const person = store.addPerson(input);
+      const person = await store.addPerson(input);
+      if (!person) return;
       navigate(`/person/${encodeURIComponent(person.id)}`);
     }
   });

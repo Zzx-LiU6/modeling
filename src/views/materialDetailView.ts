@@ -91,8 +91,8 @@ export function renderMaterialDetail(
       message: `将永久删除这份材料。${extra}`,
       confirmText: "删除",
       danger: true,
-      onConfirm: () => {
-        store.deleteMaterial(materialId);
+      onConfirm: async () => {
+        if (!await store.deleteMaterial(materialId)) return;
         navigate("/materials");
       },
     });

@@ -70,7 +70,7 @@ export interface QuickPersonInput {
 }
 
 export function showPersonQuickCreate(
-  onConfirm: (input: QuickPersonInput) => void,
+  onConfirm: (input: QuickPersonInput) => Promise<boolean>,
   onCancel?: () => void
 ): void {
   const backdrop = el("div", { class: "modal-backdrop" });
@@ -130,7 +130,7 @@ export function showPersonQuickCreate(
     { class: "btn btn-primary", type: "button" },
     ["创建并选中"]
   );
-  confirmBtn.addEventListener("click", () => {
+  confirmBtn.addEventListener("click", async () => {
     const name = nameInput.value.trim();
     if (!name) {
       errorBox.textContent = "请输入名称。";
@@ -138,11 +138,17 @@ export function showPersonQuickCreate(
       nameInput.focus();
       return;
     }
-    cleanup();
-    onConfirm({
+    confirmBtn.disabled = true;
+    const saved = await onConfirm({
       name,
       type: typeSelect.value as PersonType,
     });
+    confirmBtn.disabled = false;
+    if (saved) cleanup();
+    else {
+      errorBox.textContent = "人物未保存。可重试或取消，材料草稿会保留。";
+      errorBox.style.display = "block";
+    }
   });
   actions.appendChild(confirmBtn);
   modal.appendChild(actions);

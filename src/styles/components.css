@@ -3235,3 +3235,21 @@
   color: var(--text-faint);
   line-height: 1.55;
 }
+
+/* Save feedback remains visible even at the end of a long form. */
+.data-messages {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  max-width: 720px;
+  margin: 0 auto;
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.modal-message {
+  max-height: 50vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

@@ -83,8 +83,8 @@ export function renderResearchDetail(
       message: "这条研究将被删除，引用的材料本身不受影响。",
       confirmText: "删除",
       danger: true,
-      onConfirm: () => {
-        store.deleteAnalysis(analysisId);
+      onConfirm: async () => {
+        if (!await store.deleteAnalysis(analysisId)) return;
         if (analysis.subjectPersonId) {
           navigate(`/person/${encodeURIComponent(analysis.subjectPersonId)}`);
         } else {
@@ -110,6 +110,29 @@ export function renderResearchDetail(
 
   if (analysis.materialIds.length === 0) {
     matSection.appendChild(el("p", { class: "empty" }, ["已无引用材料。"]));
+    // Old v1 migrations used the same observation ID in both generated IDs.
+    // An empty list may also be intentional. Never recreate an edge on read.
+    const prefix = "analysis_migrated_";
+    const candidate = analysisId.startsWith(prefix)
+      ? store.getMaterial("material_migrated_" + analysisId.slice(prefix.length))
+      : undefined;
+    if (candidate) {
+      const review = el("details", { class: "material-preview" });
+      review.appendChild(el("summary", {}, ["核对旧版候选材料 · " + candidate.title]));
+      review.appendChild(el("p", {}, [
+        "两条记录的旧观察编号相同，也可能是你主动移除的引用。请核对原文后再决定。",
+      ]));
+      review.appendChild(el("pre", { class: "material-panel-content" }, [candidate.content]));
+      const restore = el("button", { type: "button", class: "btn" }, ["关联这份材料"]);
+      restore.addEventListener("click", () => showModal({
+        title: "确认添加引用",
+        message: `将《${candidate.title}》关联到《${analysis.title || "未命名研究"}》？`,
+        confirmText: "确认关联",
+        onConfirm: () => store.addMaterialsToAnalysis(analysisId, [candidate.id]),
+      }));
+      review.appendChild(restore);
+      matSection.appendChild(review);
+    }
   } else {
     const matList = el("ul", { class: "research-material-list" });
     for (const mid of analysis.materialIds) {

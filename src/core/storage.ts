@@ -1,105 +1,86 @@
 import type { AppData } from "../types/model";
 import { createEmptyAppData, SCHEMA_VERSION } from "./schema";
-import { migrateToCurrent, MigrationError } from "./migrations";
+import { migrateToCurrent } from "./migrations";
+import { assertCurrent, parseLibraryJSON, record } from "./validation";
 
 const STORAGE_KEY = "cognitive-model:data";
+export const BACKUP_PREFIX = "cognitive-model:original:";
 
-export interface LoadResult {
-  data: AppData;
-  notice?: string;
-  error?: string;
-}
+export type LoadResult =
+  | { kind: "empty" | "ready"; raw: string | null; data: AppData }
+  | { kind: "migration"; raw: string; version: number; candidate: AppData }
+  | { kind: "damaged" | "future" | "unavailable"; raw: string | null; error: string };
 
-export interface SaveResult {
-  ok: boolean;
-  error?: string;
-}
+export type SaveResult = { ok: true; raw: string } | { ok: false; error: string };
 
+// A read must never normalize or write back the only copy of a library.
 export function loadData(): LoadResult {
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = localStorage.getItem(STORAGE_KEY);
-  } catch (e) {
-    return {
-      data: createEmptyAppData(),
-      error: "读取本地数据失败：" + (e as Error).message,
-    };
+  } catch (err) {
+    return { kind: "unavailable", raw: null, error: "无法读取本地存储：" + String(err) };
   }
-  if (!raw) return { data: createEmptyAppData() };
-
-  let parsed: unknown;
+  if (raw === null) return { kind: "empty", raw, data: createEmptyAppData() };
   try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return {
-      data: createEmptyAppData(),
-      error: "本地数据不是有效 JSON，已使用空白数据。",
-    };
-  }
-
-  if (!parsed || typeof parsed !== "object") {
-    return {
-      data: createEmptyAppData(),
-      error: "本地数据格式异常，已使用空白数据。",
-    };
-  }
-  const version = (parsed as { schemaVersion?: unknown }).schemaVersion;
-
-  if (version !== SCHEMA_VERSION) {
-    try {
-      const migrated = migrateToCurrent(parsed);
-      const saveResult = saveData(migrated);
-      return {
-        data: migrated,
-        notice: saveResult.ok
-          ? `已从旧版 schemaVersion ${String(version)} 迁移到 v${SCHEMA_VERSION}。`
-          : "数据已迁移，但写回本地失败，请尽快导出备份。",
-      };
-    } catch (e) {
-      const msg =
-        e instanceof MigrationError
-          ? e.message
-          : "旧版数据迁移失败：" + (e as Error).message;
-      return { data: createEmptyAppData(), error: msg };
+    const parsed = parseLibraryJSON(raw);
+    const version = record(parsed, "数据").schemaVersion;
+    if (typeof version !== "number") throw new Error("缺少有效的 schemaVersion。");
+    if (version > SCHEMA_VERSION) {
+      return { kind: "future", raw, error: `数据版本 v${version} 较新，请用支持该版本的应用打开。` };
     }
-  }
-
-  /* 版本相同也跑一次规范化，处理字段级兼容。 */
-  try {
-    const normalized = migrateToCurrent(parsed);
-    const saveResult = saveData(normalized);
-    if (!saveResult.ok) {
-      return {
-        data: normalized,
-        error: "数据规范化成功，但写回本地失败，请尽快导出备份。",
-      };
-    }
-    return { data: normalized };
-  } catch (e) {
-    const msg =
-      e instanceof MigrationError
-        ? e.message
-        : "数据规范化失败：" + (e as Error).message;
-    return { data: createEmptyAppData(), error: msg };
+    const data = migrateToCurrent(parsed);
+    return version === SCHEMA_VERSION
+      ? { kind: "ready", raw, data }
+      : { kind: "migration", raw, version, candidate: data };
+  } catch (err) {
+    return { kind: "damaged", raw, error: "本地数据校验失败：" + (err as Error).message };
   }
 }
 
-export function saveData(data: AppData): SaveResult {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    return { ok: true };
-  } catch (e) {
-    return {
-      ok: false,
-      error: "保存本地数据失败：" + (e as Error).message,
-    };
-  }
+export function canWrite(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.locks?.request === "function";
 }
 
-export function clearData(): void {
+export function backupKeys(): string[] {
+  return Object.keys(localStorage).filter(k => k.startsWith(BACKUP_PREFIX)).sort().reverse();
+}
+
+// A failed replacement may already have staged an original. Reuse it on retry.
+function protectOriginal(raw: string) {
+  for (const key of backupKeys()) {
+    if (localStorage.getItem(key) === raw) return;
+  }
+  const key = BACKUP_PREFIX + new Date().toISOString();
+  if (localStorage.getItem(key) !== null) throw new Error("原件备份名称冲突，请重试。");
+  localStorage.setItem(key, raw);
+  if (localStorage.getItem(key) !== raw) throw new Error("原件备份校验失败。");
+}
+
+export async function saveData(
+  candidate: AppData, expectedRaw: string | null, protect = false
+): Promise<SaveResult> {
   try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    /* ignore */
+    assertCurrent(candidate);
+    const raw = JSON.stringify(candidate);
+    if (!canWrite()) throw new Error("缺少 Web Locks，已禁止写入。请使用支持该功能的安全上下文。");
+
+    // All cooperating tabs compare the complete base and commit inside the same
+    // exclusive lock. No awaits or dialogs between the read and the atomic setItem.
+    return await navigator.locks.request(STORAGE_KEY, { mode: "exclusive", ifAvailable: true }, lock => {
+      if (!lock || localStorage.getItem(STORAGE_KEY) !== expectedRaw) {
+        throw new Error("写入冲突。请先导出未保存副本，再重新加载并人工核对。");
+      }
+      if (protect && expectedRaw !== null) protectOriginal(expectedRaw);
+      localStorage.setItem(STORAGE_KEY, raw);
+      try {
+        if (localStorage.getItem(STORAGE_KEY) === raw) return { ok: true as const, raw };
+      } catch {
+        // A write may have succeeded even when its verification fails.
+      }
+      return { ok: false as const, error: "无法确认写入结果。请先导出副本，重新加载并核对主库。" };
+    });
+  } catch (err) {
+    return { ok: false, error: "保存失败，未替换原库。" + (err as Error).message };
   }
 }

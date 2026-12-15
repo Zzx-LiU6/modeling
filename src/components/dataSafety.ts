@@ -1,0 +1,122 @@
+import { BACKUP_PREFIX, backupKeys, canWrite } from "../core/storage";
+import { downloadJSON } from "../core/importExport";
+import { store } from "../store";
+import type { AppData } from "../types/model";
+import { el } from "../utils/dom";
+
+export function counts(data: AppData): string {
+  const peopleLinks = data.materials.reduce((n, m) => n + m.personIds.length, 0);
+  const citations = data.analyses.reduce((n, a) => n + a.materialIds.length, 0);
+  return `人物 ${data.people.length}，材料 ${data.materials.length}，研究 ${data.analyses.length}，参与关联 ${peopleLinks}，引用 ${citations}，快照 ${data.modelSnapshots.length}`;
+}
+
+// Compare JSON values independently of property order. Array order is significant.
+function comparable(row: object): string {
+  return JSON.stringify(row, (_, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
+  });
+}
+
+export function preview(current: AppData, incoming: AppData): string {
+  const changes = (["people", "materials", "analyses"] as const).map((table, index) => {
+    const old = new Map(current[table].map(row => [row.id, comparable(row)]));
+    let added = 0, changed = 0;
+    for (const row of incoming[table]) {
+      if (!old.has(row.id)) added++;
+      else if (old.get(row.id) !== comparable(row)) changed++;
+      old.delete(row.id);
+    }
+    return ["人物", "材料", "研究"][index] + `：新增 ${added}，变化 ${changed}，移除 ${old.size}`;
+  });
+  return [
+    "结构及引用校验通过。将整库替换，不合并。",
+    "当前：" + counts(current), "导入：" + counts(incoming), ...changes,
+    "替换前会保留本地原件，占用同源存储。空间不足将停止。请另存离线备份。",
+  ].join("\n");
+}
+
+function button(label: string, action: () => void) {
+  const node = el("button", { class: "btn", type: "button" }, [label]);
+  node.addEventListener("click", action);
+  return node;
+}
+
+export function appendBackups(container: HTMLElement) {
+  try {
+    const keys = backupKeys();
+    if (!keys.length) return;
+    const list = el("details", {}, [
+      el("summary", {}, [`迁移及替换前的本地原件（${keys.length}）`]),
+      el("p", {}, ["原件含历史资料，与主库保存在同一浏览器。清除站点数据会一并删除。"]),
+    ]);
+    for (const key of keys) {
+      const date = key.slice(BACKUP_PREFIX.length);
+      list.appendChild(el("p", {}, [date + " ", button("下载原件", () => {
+        try {
+          const raw = localStorage.getItem(key);
+          if (raw === null) throw new Error("找不到该原件。");
+          downloadJSON("original-" + date + ".json", raw);
+        } catch (err) {
+          store.setError("读取原件失败：" + String(err));
+        }
+      })]));
+    }
+    container.appendChild(list);
+  } catch (err) {
+    store.setError("无法列出原件：" + String(err));
+  }
+}
+
+// This sibling of #app survives every view's clear(container).
+export function mountMessages(app: HTMLElement) {
+  const error = el("div", { role: "alert", "aria-atomic": "true" });
+  const notice = el("div", { role: "status", "aria-atomic": "true" });
+  const region = el("div", { class: "data-messages" }, [error, notice]);
+  app.before(region);
+  app.addEventListener("input", () => notice.replaceChildren());
+  if (!canWrite()) {
+    region.prepend(el("div", { class: "banner banner-error" }, [
+      "当前环境不支持 Web Locks，已禁止本地写入。可查看和导出。请在 HTTPS 或 localhost 上使用支持 Web Locks 的浏览器。",
+    ]));
+  }
+  store.onBusy = busy => { app.inert = busy; };
+  store.onMessage = (kind, message, draft) => {
+    error.replaceChildren();
+    notice.replaceChildren();
+    const target = kind === "error" ? error : notice;
+    const body = el("div", {}, [message]);
+    if (draft) {
+      const snapshot = JSON.stringify(draft, null, 2);
+      body.appendChild(el("p", {}, ["可重试。离开前请保存本次提交的完整副本，内含私人资料。"]));
+      body.appendChild(button("导出未保存副本", () => downloadJSON("unsaved.json", snapshot)));
+    }
+    const close = button("×", () => target.replaceChildren());
+    close.setAttribute("aria-label", "关闭提示");
+    target.appendChild(
+      el("div", { class: "banner banner-" + kind }, [body, close])
+    );
+  };
+}
+
+export function renderStartup(app: HTMLElement): boolean {
+  const state = store.startup;
+  if ("data" in state) return false;
+  const panel = el("main", { class: "layout" });
+  const raw = state.raw;
+  panel.appendChild(el("h1", {}, [state.kind === "migration" ? "待迁移的本地资料" : "本地资料保护模式"]));
+  if (state.kind === "migration") {
+    panel.appendChild(el("p", {}, [
+      `v${state.version} → v${state.candidate.schemaVersion}，结构及关联校验通过。迁移后：` +
+      counts(state.candidate) + "。确认后先备份原件再写入，空间不足将停止。请先下载离线副本。",
+    ]));
+    if (canWrite()) panel.appendChild(button("备份并迁移", () => void store.confirmMigration()));
+  } else {
+    panel.appendChild(el("p", {}, [state.error, " 未写入任何资料。请保留原件，在独立环境核对后恢复。"]));
+  }
+  if (raw !== null) panel.appendChild(button("下载原件", () => downloadJSON("original.json", raw)));
+  panel.appendChild(button("重新读取", () => location.reload()));
+  appendBackups(panel);
+  app.appendChild(panel);
+  return true;
+}

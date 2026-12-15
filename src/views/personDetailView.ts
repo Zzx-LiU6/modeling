@@ -116,8 +116,8 @@ export function renderPersonDetail(
       message: `将删除「${person.name}」。${extra}`,
       confirmText: "删除",
       danger: true,
-      onConfirm: () => {
-        store.deletePerson(personId);
+      onConfirm: async () => {
+        if (!await store.deletePerson(personId)) return;
         navigate("/");
       },
     });

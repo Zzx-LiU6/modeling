@@ -8,7 +8,7 @@ import type {
   MaterialFilters,
 } from "./types/model";
 import type { PersonType } from "./types/enums";
-import { loadData, saveData, clearData } from "./core/storage";
+import { loadData, saveData, type LoadResult } from "./core/storage";
 import { createEmptyAppData } from "./core/schema";
 import { generateId } from "./utils/id";
 
@@ -56,53 +56,29 @@ export interface UpdateAnalysisInput {
   evidence: Evidence[];
 }
 
-function normalizeStringArray(input?: string[]): string[] {
-  if (!input) return [];
-  const set = new Set<string>();
-  for (const t of input) {
-    const v = t.trim();
-    if (v) set.add(v);
-  }
-  return Array.from(set);
-}
-
-class Store {
+export class Store {
   private data: AppData;
+  private base: LoadResult = loadData();
+  private busy = false;
   private listeners = new Set<Listener>();
-  private lastNotice: string | null = null;
-  private lastError: string | null = null;
+  onMessage?: (kind: "error" | "notice", message: string, draft?: AppData) => void;
+  onBusy?: (busy: boolean) => void;
 
   constructor() {
-    const result = loadData();
-    this.data = result.data;
-    this.lastNotice = result.notice ?? null;
-    this.lastError = result.error ?? null;
+    // The placeholder is inaccessible to writers until startup is resolved.
+    this.data = "data" in this.base ? this.base.data : createEmptyAppData();
+  }
+
+  get startup(): LoadResult {
+    return this.base;
   }
 
   getData(): AppData {
     return this.data;
   }
 
-  consumeNotice(): string | null {
-    const v = this.lastNotice;
-    this.lastNotice = null;
-    return v;
-  }
-
-  consumeError(): string | null {
-    const v = this.lastError;
-    this.lastError = null;
-    return v;
-  }
-
-  setError(msg: string): void {
-    this.lastError = msg;
-    this.notify();
-  }
-
-  setNotice(msg: string): void {
-    this.lastNotice = msg;
-    this.notify();
+  setError(message: string): void {
+    this.onMessage?.("error", message);
   }
 
   subscribe(listener: Listener): () => void {
@@ -112,15 +88,57 @@ class Store {
     };
   }
 
-  private notify(): void {
-    for (const l of this.listeners) l();
+  private draft(): AppData {
+    // The committed JSON is immutable. Reparse it to isolate all nested mutations.
+    return this.base.kind === "ready" && this.base.raw !== null
+      ? JSON.parse(this.base.raw)
+      : JSON.parse(JSON.stringify(this.data));
   }
 
-  private persist(): void {
-    this.data.app.updatedAt = new Date().toISOString();
-    const result = saveData(this.data);
-    if (!result.ok) this.lastError = result.error ?? "保存失败";
-    this.notify();
+  private async persist(
+    candidate: AppData, operation: "edit" | "import" | "migration" = "edit",
+    redraw = true
+  ): Promise<boolean> {
+    if (this.busy) return false;
+    if (!("data" in this.base) && operation !== "migration") {
+      this.setError("本地数据未就绪，已禁止写入。");
+      return false;
+    }
+    this.busy = true;
+    this.onBusy?.(true);
+    try {
+      if (operation === "edit") candidate.app.updatedAt = new Date().toISOString();
+      const result = await saveData(candidate, this.base.raw, operation !== "edit");
+      if (!result.ok) {
+        this.onMessage?.("error", result.error, candidate);
+        return false;
+      }
+      // Commit precisely what was stored, detached from form inputs and import previews.
+      this.data = JSON.parse(result.raw);
+      this.base = { kind: "ready", raw: result.raw, data: this.data };
+      const message = operation === "import" ? "导入成功。" :
+        operation === "migration" ? "原件已备份，迁移成功。" :
+        redraw ? "已保存。" : "人物已保存并选中，材料尚未保存。";
+      this.onMessage?.("notice", message);
+      if (redraw) for (const listener of this.listeners) listener();
+      return true;
+    } finally {
+      this.busy = false;
+      this.onBusy?.(false);
+    }
+  }
+
+  async confirmMigration(): Promise<boolean> {
+    if (this.base.kind !== "migration") return false;
+    return this.persist(this.base.candidate, "migration");
+  }
+
+  async replaceAll(candidate: AppData, previewBase: AppData): Promise<boolean> {
+    if (previewBase !== this.data) {
+      this.setError("预览后数据已变化，请重新选择文件。");
+      return false;
+    }
+    return this.persist(candidate, "import");
   }
 
   /* ---------------- People ---------------- */
@@ -140,7 +158,8 @@ class Store {
     return this.data.people.find((p) => p.id === id);
   }
 
-  addPerson(input: NewPersonInput): Person {
+  async addPerson(input: NewPersonInput, inline = false): Promise<Person | undefined> {
+    const data = this.draft();
     const now = new Date().toISOString();
     const person: Person = {
       id: generateId("person"),
@@ -153,14 +172,14 @@ class Store {
       createdAt: now,
       updatedAt: now,
     };
-    this.data.people.push(person);
-    this.persist();
-    return person;
+    data.people.push(person);
+    return await this.persist(data, "edit", !inline) ? person : undefined;
   }
 
-  updatePerson(id: string, input: UpdatePersonInput): void {
-    const person = this.data.people.find((p) => p.id === id);
-    if (!person) return;
+  async updatePerson(id: string, input: UpdatePersonInput): Promise<boolean> {
+    const data = this.draft();
+    const person = data.people.find((p) => p.id === id);
+    if (!person) return false;
     const now = new Date().toISOString();
     person.name = input.name.trim();
     person.type = input.type;
@@ -169,41 +188,43 @@ class Store {
     person.mbti = input.mbti?.trim() || undefined;
     person.gender = input.gender?.trim() || undefined;
     person.updatedAt = now;
-    for (const a of this.data.analyses) {
+    for (const a of data.analyses) {
       if (a.subjectPersonId === id) a.subjectLabel = person.name;
     }
-    this.persist();
+    return this.persist(data);
   }
 
-  togglePersonPin(id: string): void {
-    const person = this.data.people.find((p) => p.id === id);
-    if (!person) return;
+  async togglePersonPin(id: string): Promise<boolean> {
+    const data = this.draft();
+    const person = data.people.find((p) => p.id === id);
+    if (!person) return false;
     if (person.pinned) {
       delete person.pinned;
     } else {
       person.pinned = true;
     }
-    this.persist();
+    return this.persist(data);
   }
 
-  deletePerson(id: string): void {
-    this.data.people = this.data.people.filter((p) => p.id !== id);
+  async deletePerson(id: string): Promise<boolean> {
+    const data = this.draft();
+    data.people = data.people.filter((p) => p.id !== id);
     const now = new Date().toISOString();
 
-    for (const m of this.data.materials) {
+    for (const m of data.materials) {
       if (m.personIds.includes(id)) {
         m.personIds = m.personIds.filter((pid) => pid !== id);
         m.updatedAt = now;
       }
     }
 
-    for (const a of this.data.analyses) {
+    for (const a of data.analyses) {
       if (a.subjectPersonId === id) {
         a.subjectPersonId = null;
         a.updatedAt = now;
       }
     }
-    this.persist();
+    return this.persist(data);
   }
 
   /* ---------------- Materials ---------------- */
@@ -270,69 +291,64 @@ class Store {
     });
   }
 
-  addMaterial(input: NewMaterialInput): Material {
+  async addMaterial(input: NewMaterialInput): Promise<Material | undefined> {
+    const data = this.draft();
     const now = new Date().toISOString();
-    const validPersonIds = (input.personIds ?? []).filter((pid) =>
-      this.data.people.some((p) => p.id === pid)
-    );
     const material: Material = {
       id: generateId("material"),
       date: input.date,
       source: input.source.trim(),
       title: input.title.trim(),
       content: input.content,
-      tags: normalizeStringArray(input.tags),
-      personIds: Array.from(new Set(validPersonIds)),
+      tags: input.tags ?? [],
+      personIds: [...(input.personIds ?? [])],
       sourceType: "manual",
       createdAt: now,
       updatedAt: now,
     };
-    this.data.materials.push(material);
+    data.materials.push(material);
 
     for (const pid of material.personIds) {
-      const person = this.data.people.find((p) => p.id === pid);
+      const person = data.people.find((p) => p.id === pid);
       if (person) person.updatedAt = now;
     }
 
-    this.persist();
-    return material;
+    return await this.persist(data) ? material : undefined;
   }
 
-  updateMaterial(id: string, input: UpdateMaterialInput): void {
-    const material = this.data.materials.find((m) => m.id === id);
-    if (!material) return;
+  async updateMaterial(id: string, input: UpdateMaterialInput): Promise<boolean> {
+    const data = this.draft();
+    const material = data.materials.find((m) => m.id === id);
+    if (!material) return false;
     const now = new Date().toISOString();
-
-    const validPersonIds = (input.personIds ?? []).filter((pid) =>
-      this.data.people.some((p) => p.id === pid)
-    );
 
     material.date = input.date;
     material.source = input.source.trim();
     material.title = input.title.trim();
     material.content = input.content;
-    material.tags = normalizeStringArray(input.tags);
-    material.personIds = Array.from(new Set(validPersonIds));
+    material.tags = input.tags ?? [];
+    material.personIds = [...(input.personIds ?? [])];
     material.updatedAt = now;
 
     for (const pid of material.personIds) {
-      const person = this.data.people.find((p) => p.id === pid);
+      const person = data.people.find((p) => p.id === pid);
       if (person) person.updatedAt = now;
     }
 
-    this.persist();
+    return this.persist(data);
   }
 
-  deleteMaterial(id: string): void {
-    this.data.materials = this.data.materials.filter((m) => m.id !== id);
+  async deleteMaterial(id: string): Promise<boolean> {
+    const data = this.draft();
+    data.materials = data.materials.filter((m) => m.id !== id);
     const now = new Date().toISOString();
-    for (const a of this.data.analyses) {
+    for (const a of data.analyses) {
       if (a.materialIds.includes(id)) {
         a.materialIds = a.materialIds.filter((mid) => mid !== id);
         a.updatedAt = now;
       }
     }
-    this.persist();
+    return this.persist(data);
   }
 
   /* ---------------- Analyses ---------------- */
@@ -362,23 +378,21 @@ class Store {
       .filter((m): m is Material => !!m);
   }
 
-  addAnalysis(input: NewAnalysisInput): Analysis {
-    const person = this.data.people.find(
+  async addAnalysis(input: NewAnalysisInput): Promise<Analysis | undefined> {
+    const data = this.draft();
+    if (!input.materialIds.length) throw new Error("请至少选择一份相关材料。");
+    const person = data.people.find(
       (p) => p.id === input.subjectPersonId
     );
     if (!person) throw new Error("研究人物不存在，无法创建研究。");
     const now = new Date().toISOString();
-
-    const validMaterialIds = input.materialIds.filter((mid) =>
-      this.data.materials.some((m) => m.id === mid)
-    );
 
     const analysis: Analysis = {
       id: generateId("analysis"),
       subjectPersonId: person.id,
       subjectLabel: person.name,
       title: input.title?.trim() || undefined,
-      materialIds: validMaterialIds,
+      materialIds: input.materialIds,
       excerpt: input.excerpt?.trim() || undefined,
       interpretation: input.interpretation?.trim() || undefined,
       traits: input.traits,
@@ -386,25 +400,25 @@ class Store {
       createdAt: now,
       updatedAt: now,
     };
-    this.data.analyses.push(analysis);
+    data.analyses.push(analysis);
 
-    for (const mid of validMaterialIds) {
-      const material = this.data.materials.find((m) => m.id === mid);
+    for (const mid of input.materialIds) {
+      const material = data.materials.find((m) => m.id === mid);
       if (material) material.updatedAt = now;
     }
     person.updatedAt = now;
 
-    this.persist();
-    return analysis;
+    return await this.persist(data) ? analysis : undefined;
   }
 
-  updateAnalysis(id: string, input: UpdateAnalysisInput): void {
-    const analysis = this.data.analyses.find((a) => a.id === id);
-    if (!analysis) return;
+  async updateAnalysis(id: string, input: UpdateAnalysisInput): Promise<boolean> {
+    const data = this.draft();
+    const analysis = data.analyses.find((a) => a.id === id);
+    if (!analysis) return false;
     const now = new Date().toISOString();
 
     if (input.subjectPersonId !== null) {
-      const person = this.data.people.find(
+      const person = data.people.find(
         (p) => p.id === input.subjectPersonId
       );
       if (!person) throw new Error("研究人物不存在。");
@@ -415,9 +429,7 @@ class Store {
     }
 
     analysis.title = input.title?.trim() || undefined;
-    analysis.materialIds = input.materialIds.filter((mid) =>
-      this.data.materials.some((m) => m.id === mid)
-    );
+    analysis.materialIds = [...input.materialIds];
     analysis.excerpt = input.excerpt?.trim() || undefined;
     analysis.interpretation = input.interpretation?.trim() || undefined;
     analysis.traits = input.traits;
@@ -425,62 +437,52 @@ class Store {
     analysis.updatedAt = now;
 
     const person = analysis.subjectPersonId
-      ? this.data.people.find((p) => p.id === analysis.subjectPersonId)
+      ? data.people.find((p) => p.id === analysis.subjectPersonId)
       : undefined;
     if (person) person.updatedAt = now;
 
     for (const mid of analysis.materialIds) {
-      const m = this.data.materials.find((mm) => mm.id === mid);
+      const m = data.materials.find((mm) => mm.id === mid);
       if (m) m.updatedAt = now;
     }
 
-    this.persist();
+    return this.persist(data);
   }
 
-  addMaterialsToAnalysis(analysisId: string, materialIds: string[]): void {
-    const analysis = this.data.analyses.find((a) => a.id === analysisId);
-    if (!analysis) return;
+  async addMaterialsToAnalysis(analysisId: string, materialIds: string[]): Promise<boolean> {
+    const data = this.draft();
+    const analysis = data.analyses.find((a) => a.id === analysisId);
+    if (!analysis) return false;
     const now = new Date().toISOString();
     const set = new Set(analysis.materialIds);
     for (const mid of materialIds) {
-      if (this.data.materials.some((m) => m.id === mid)) set.add(mid);
+      set.add(mid);
     }
     analysis.materialIds = Array.from(set);
     analysis.updatedAt = now;
     for (const mid of analysis.materialIds) {
-      const m = this.data.materials.find((mm) => mm.id === mid);
+      const m = data.materials.find((mm) => mm.id === mid);
       if (m) m.updatedAt = now;
     }
-    this.persist();
+    return this.persist(data);
   }
 
-  removeMaterialFromAnalysis(analysisId: string, materialId: string): void {
-    const analysis = this.data.analyses.find((a) => a.id === analysisId);
-    if (!analysis) return;
+  async removeMaterialFromAnalysis(analysisId: string, materialId: string): Promise<boolean> {
+    const data = this.draft();
+    const analysis = data.analyses.find((a) => a.id === analysisId);
+    if (!analysis) return false;
     const now = new Date().toISOString();
     analysis.materialIds = analysis.materialIds.filter(
       (mid) => mid !== materialId
     );
     analysis.updatedAt = now;
-    this.persist();
+    return this.persist(data);
   }
 
-  deleteAnalysis(id: string): void {
-    this.data.analyses = this.data.analyses.filter((a) => a.id !== id);
-    this.persist();
-  }
-
-  /* ---------------- Replace / Reset ---------------- */
-
-  replaceAll(data: AppData): void {
-    this.data = data;
-    this.persist();
-  }
-
-  resetAll(): void {
-    clearData();
-    this.data = createEmptyAppData();
-    this.persist();
+  async deleteAnalysis(id: string): Promise<boolean> {
+    const data = this.draft();
+    data.analyses = data.analyses.filter((a) => a.id !== id);
+    return this.persist(data);
   }
 }
 

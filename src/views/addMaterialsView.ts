@@ -152,12 +152,12 @@ export function renderAddMaterials(
     { type: "button", class: "btn btn-primary" },
     ["确认添加"]
   );
-  confirmBtn.addEventListener("click", () => {
+  confirmBtn.addEventListener("click", async () => {
     if (selected.size === 0) {
       navigate(`/analysis/${encodeURIComponent(analysisId)}`);
       return;
     }
-    store.addMaterialsToAnalysis(analysisId, Array.from(selected));
+    if (!await store.addMaterialsToAnalysis(analysisId, Array.from(selected))) return;
     navigate(`/analysis/${encodeURIComponent(analysisId)}`);
   });
   buttons.appendChild(confirmBtn);
