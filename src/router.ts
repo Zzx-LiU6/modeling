@@ -18,6 +18,15 @@ export type Route =
   | { name: "notFound" };
 
 export function parseHash(hash: string): Route {
+  try {
+    return parsePath(hash);
+  } catch (err) {
+    if (err instanceof URIError) return { name: "notFound" };
+    throw err;
+  }
+}
+
+function parsePath(hash: string): Route {
   const raw = hash.replace(/^#/, "") || "/";
   const pathPart = raw.split("?")[0];
   const parts = pathPart.split("/").filter(Boolean);
@@ -57,7 +66,7 @@ export function parseHash(hash: string): Route {
 
   if (parts[0] === "analysis" && parts[1]) {
     const analysisId = decodeURIComponent(parts[1]);
-    if (parts.length === 1) return { name: "researchDetail", analysisId };
+    if (parts.length === 2) return { name: "researchDetail", analysisId };
     if (parts[2] === "edit") return { name: "editResearch", analysisId };
     if (parts[2] === "add-materials")
       return { name: "addMaterialsToResearch", analysisId };

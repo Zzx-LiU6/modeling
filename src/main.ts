@@ -56,9 +56,8 @@ function render(route: Route): void {
 
   /* 旧路由的客户端 redirect */
   const rawHash = window.location.hash.replace(/^#/, "");
-  if (/^\/person\/[^/]+\/add-analysis(\?|$)/.test(rawHash)) {
-    const parts = rawHash.split("?")[0].split("/").filter(Boolean);
-    const pid = decodeURIComponent(parts[1]);
+  if (route.name === "newResearch" && /^\/person\/[^/]+\/add-analysis(\?|$)/.test(rawHash)) {
+    const pid = route.personId;
     navigate(`/person/${encodeURIComponent(pid)}/new-research`);
     return;
   }

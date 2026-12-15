@@ -134,22 +134,13 @@ export function renderFunctionDetail(
       }
       li.appendChild(head);
 
-      if (a.title) {
-        const titleEl = el("p", { class: "related-title" }, [a.title]);
-        titleEl.addEventListener("click", () =>
-          navigate(`/analysis/${encodeURIComponent(a.id)}`)
-        );
-        titleEl.style.cursor = "pointer";
-        titleEl.style.textDecoration = "underline";
-        titleEl.style.textDecorationColor = "transparent";
-        titleEl.addEventListener("mouseenter", () => {
-          titleEl.style.textDecorationColor = "currentColor";
-        });
-        titleEl.addEventListener("mouseleave", () => {
-          titleEl.style.textDecorationColor = "transparent";
-        });
-        li.appendChild(titleEl);
-      }
+      const titleEl = el("button", {
+        type: "button", class: "btn-link related-title",
+      }, [a.title || "未命名研究"]);
+      titleEl.addEventListener("click", () =>
+        navigate(`/analysis/${encodeURIComponent(a.id)}`)
+      );
+      li.appendChild(titleEl);
 
       li.appendChild(
         el("div", { class: `tag tag-${ev.direction}` }, [
