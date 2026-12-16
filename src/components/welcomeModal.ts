@@ -1,3 +1,4 @@
+import { openDialog } from "../utils/dialog";
 import { el } from "../utils/dom";
 
 const ONBOARDING_KEY = "cognitive-model:onboarded";
@@ -25,14 +26,10 @@ export interface WelcomeModalOptions {
 }
 
 export function showWelcomeModal(options: WelcomeModalOptions): void {
-  const backdrop = el("div", { class: "modal-backdrop welcome-backdrop" });
-  const modal = el("div", {
-    class: "modal welcome-modal welcome-modal-compact",
+  const modal = el("dialog", {
+    class: "modal welcome-modal welcome-modal-compact", "aria-labelledby": "welcome-title",
   });
-
-  modal.appendChild(el("div", { class: "welcome-icon" }, ["🧠"]));
-  modal.appendChild(el("div", { class: "welcome-eyebrow" }, ["Welcome to"]));
-  modal.appendChild(el("h2", { class: "welcome-title" }, ["Cognitive Model"]));
+  modal.appendChild(el("h2", { id: "welcome-title", class: "welcome-title" }, ["Cognitive Model"]));
 
   modal.appendChild(
     el("p", { class: "welcome-lead" }, [
@@ -56,7 +53,7 @@ export function showWelcomeModal(options: WelcomeModalOptions): void {
     ["看一个例子"]
   );
   exampleBtn.addEventListener("click", () => {
-    cleanup();
+    close();
     options.onExample();
   });
   actions.appendChild(exampleBtn);
@@ -67,24 +64,11 @@ export function showWelcomeModal(options: WelcomeModalOptions): void {
     ["开始使用"]
   );
   startBtn.addEventListener("click", () => {
-    cleanup();
+    close();
     options.onStart();
   });
   actions.appendChild(startBtn);
 
   modal.appendChild(actions);
-  backdrop.appendChild(modal);
-  document.body.appendChild(backdrop);
-
-  function cleanup() {
-    if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-  }
-
-  /* 点击 backdrop：跳过引导，标记已看过，留在首页 */
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) {
-      cleanup();
-      options.onDismiss();
-    }
-  });
+  const close = openDialog(modal, exampleBtn, () => { close(); options.onDismiss(); });
 }

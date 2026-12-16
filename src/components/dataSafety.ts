@@ -51,16 +51,28 @@ export function readableBackups(): string[] | undefined {
   } catch { return undefined; }
 }
 
+export function backupRisk() {
+  return el("p", {}, ["历史原件与主库可能共享浏览器存储配额。清理站点数据可能同时移除两者，请另存离线副本。"]);
+}
+
+const backupTime = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "UTC", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit",
+  second: "2-digit", hourCycle: "h23",
+});
+
 export function appendBackups(container: HTMLElement, keys = readableBackups()) {
   try {
     if (!keys?.length) return;
     const list = el("details", {}, [
       el("summary", {}, [`迁移及替换前的本地原件（${keys.length}）`]),
-      el("p", {}, ["原件含历史资料，与主库保存在同一浏览器。清除站点数据会一并删除。"]),
     ]);
     for (const key of keys) {
       const date = key.slice(BACKUP_PREFIX.length);
-      list.appendChild(el("p", {}, [date + " ", button("下载原件", () => {
+      const timestamp = new Date(date);
+      const time = el("time", { datetime: date, title: date }, [
+        Number.isNaN(timestamp.getTime()) ? date : backupTime.format(timestamp) + "（UTC）",
+      ]);
+      list.appendChild(el("p", { class: "backup-row" }, [time, button("下载原件", () => {
         try {
           const raw = localStorage.getItem(key);
           if (raw === null) throw new Error("找不到该原件。");
@@ -83,7 +95,7 @@ export function mountMessages(app: HTMLElement) {
   const region = el("div", { class: "data-messages" }, [error, notice]);
   app.before(region);
   if (typeof ResizeObserver === "function") new ResizeObserver(() => {
-    document.documentElement.style.setProperty("--message-height", region.offsetHeight + "px");
+    document.documentElement.style.setProperty("--message-height", (region.closest("dialog") ? 0 : region.offsetHeight) + "px");
   }).observe(region);
   app.addEventListener("input", () => notice.replaceChildren());
   if (!canWrite()) {
@@ -91,16 +103,31 @@ export function mountMessages(app: HTMLElement) {
       "当前环境不支持 Web Locks，已禁止本地写入。可查看和导出。请在 HTTPS 或 localhost 上使用支持 Web Locks 的浏览器。",
     ]));
   }
-  store.onBusy = busy => { app.inert = busy; };
-  store.onMessage = (kind, message, draft) => {
+  let busyFocus: HTMLElement | undefined;
+  store.onBusy = busy => {
+    if (busy) {
+      const active = document.activeElement;
+      busyFocus = active instanceof HTMLElement && app.contains(active) ? active : undefined;
+    }
+    app.inert = busy;
+    if (!busy && busyFocus && document.activeElement === document.body) {
+      const target = busyFocus.isConnected ? busyFocus : app.querySelector<HTMLElement>(".app-title");
+      target?.focus({ preventScroll: true });
+    }
+  };
+  store.onMessage = (kind, message, draft, verificationPending) => {
     error.replaceChildren();
     notice.replaceChildren();
     const target = kind === "error" ? error : notice;
     const body = el("div", {}, [message]);
     if (draft) {
       const snapshot = JSON.stringify(draft, null, 2);
-      body.appendChild(el("p", {}, ["可重试。离开前请保存本次提交的完整副本，内含私人资料。"]));
-      body.appendChild(button("导出未保存副本", () => downloadJSON("unsaved.json", snapshot)));
+      body.appendChild(el("p", {}, [verificationPending
+        ? "候选副本含本次尝试提交的私人资料。核对主库后再决定是否重试。"
+        : "本次候选资料未提交。可重试，也可在离开前下载完整副本。"]));
+      body.appendChild(button(verificationPending ? "导出待核对候选副本" : "导出未保存副本",
+        () => downloadJSON("unsaved.json", snapshot)));
+      if (verificationPending) body.appendChild(button("重新读取主库", () => location.reload()));
     }
     const close = button("×", () => target.replaceChildren());
     close.setAttribute("aria-label", "关闭提示");
@@ -127,7 +154,11 @@ export function renderStartup(app: HTMLElement): boolean {
   }
   if (raw !== null) panel.appendChild(button("下载原件", () => downloadJSON("original.json", raw)));
   panel.appendChild(button("重新读取", () => location.reload()));
-  appendBackups(panel);
+  const originals = readableBackups();
+  if (originals?.length) {
+    panel.append(backupRisk());
+    appendBackups(panel, originals);
+  }
   app.appendChild(panel);
   return true;
 }

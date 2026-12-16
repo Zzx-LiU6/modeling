@@ -1,7 +1,7 @@
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
-import { formatDateTime } from "../utils/date";
+import { formatCalendarDate, formatDateTime } from "../utils/date";
 import { DIRECTION_LABELS, STRENGTH_LABELS, FUNCTION_DESCRIPTIONS } from "../types/enums";
 import { renderLayout } from "../components/layout";
 import { showModal } from "../components/modal";
@@ -28,27 +28,16 @@ export function renderResearchDetail(
   const content = el("div", { class: "view-research-detail" });
 
   /* 头部 */
-  const head = el("section", { class: "research-detail-head archive-panel" });
-  if (analysis.title) {
-    head.appendChild(
-      el("h2", { class: "research-detail-title" }, [analysis.title])
-    );
-  } else {
-    head.appendChild(
-      el("h2", {
-        class: "research-detail-title research-detail-title-untitled",
-      }, ["未命名研究"])
-    );
-  }
+  const head = el("div", { class: "research-detail-head" });
 
   const meta = el("div", { class: "research-detail-meta" });
-  const subject = el("section", { class: "archive-panel detail-side" }, [el("h3", {}, ["研究对象"])]);
+  const subject = el("div", { class: "research-subject" }, [el("span", {}, ["研究对象"])]);
   if (analysis.subjectPersonId) {
     const person = store.getPerson(analysis.subjectPersonId);
     const link = el(
       "button",
       { type: "button", class: "rn-subject-link" },
-      [`研究谁 · ${person ? person.name : analysis.subjectLabel}`]
+      [person?.name ?? analysis.subjectLabel]
     );
     link.addEventListener("click", () =>
       navigate(`/person/${encodeURIComponent(analysis.subjectPersonId!)}`)
@@ -64,7 +53,7 @@ export function renderResearchDetail(
   meta.appendChild(
     el("span", {}, [`更新于 ${formatDateTime(analysis.updatedAt)}`])
   );
-  head.appendChild(meta);
+  head.append(subject, meta);
 
   const actions = el("div", { class: "research-detail-actions" });
   const editBtn = el("button", { class: "btn", type: "button" }, ["编辑研究"]);
@@ -98,7 +87,7 @@ export function renderResearchDetail(
   head.appendChild(actions);
   content.appendChild(head);
   const primary = el("div", { class: "detail-stack" });
-  const secondary = el("aside", { class: "detail-stack", "aria-label": "研究对象与理论" }, [subject]);
+  const secondary = el("aside", { class: "detail-stack", "aria-label": "理论解释" });
   content.append(el("div", { class: "detail-columns" }, [primary, secondary]));
 
   /* 相关材料 */
@@ -154,7 +143,7 @@ export function renderResearchDetail(
       li.appendChild(titleBtn);
 
       const metaRow = el("div", { class: "research-material-meta" });
-      metaRow.appendChild(el("span", {}, [m.date]));
+      metaRow.appendChild(el("span", {}, [formatCalendarDate(m.date)]));
       if (m.source) metaRow.appendChild(el("span", {}, [m.source]));
       if (m.tags.length > 0) {
         for (const t of m.tags) {
@@ -165,12 +154,15 @@ export function renderResearchDetail(
 
       const removeBtn = el(
         "button",
-        { type: "button", class: "research-material-remove", title: "移除" },
-        ["移除"]
+        { type: "button", class: "btn-text-unlink research-material-remove", "aria-label": `解除引用：${m.title}` },
+        ["解除引用"]
       );
-      removeBtn.addEventListener("click", () => {
-        store.removeMaterialFromAnalysis(analysisId, m.id);
-      });
+      removeBtn.addEventListener("click", () => showModal({
+        title: "解除材料引用",
+        message: `将《${m.title}》从这条研究的引用中移除。材料仍保留在材料库中。`,
+        confirmText: "解除引用",
+        onConfirm: () => store.removeMaterialFromAnalysis(analysisId, m.id),
+      }));
       li.appendChild(removeBtn);
       const preview = el("details", { class: "research-source-preview" }, [
         el("summary", {}, ["预览原文"]),
@@ -276,7 +268,9 @@ export function renderResearchDetail(
 
   container.appendChild(
     renderLayout({
-      title: "研究详情",
+      title: analysis.title || "未命名研究",
+      titleClass: "research-detail-title",
+      subtitle: "研究详情",
       showBack: true,
       backTo: "/research",
       content,

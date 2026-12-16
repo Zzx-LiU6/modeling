@@ -2,7 +2,7 @@ import { refreshView, viewState } from "../navigation";
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
-import { formatDate } from "../utils/date";
+import { formatCalendarDate } from "../utils/date";
 import { PERSON_TYPE_LABELS } from "../types/enums";
 import {
   computePersonModel,
@@ -21,7 +21,7 @@ const MATERIAL_PAGE_SIZE = 12;
 
 function personViewState() {
   return viewState("person", () => ({
-    researchLimit: RESEARCH_PAGE_SIZE, materialLimit: MATERIAL_PAGE_SIZE, query: "", tab: 0,
+    researchLimit: RESEARCH_PAGE_SIZE, materialLimit: MATERIAL_PAGE_SIZE, query: "", tab: 0, managementOpen: false,
   }));
 }
 
@@ -56,19 +56,14 @@ export function renderPersonDetail(
   const content = el("div", { class: "view-person-detail" });
 
   /* ------- 人物信息 ------- */
-  const info = el("section", { class: "person-info archive-panel" });
-  const nameRow = el("div", { class: "person-name-row" });
-  nameRow.appendChild(el("h2", { class: "person-name" }, [person.name]));
-  const avatar = el("span", { class: "archive-avatar", "aria-hidden": "true" }, [Array.from(person.name)[0] ?? ""]);
-  nameRow.prepend(avatar);
-  info.append(nameRow, el("div", { class: "person-meta" }, [PERSON_TYPE_LABELS[person.type]]));
+  const info = el("div", { class: "person-info" });
 
   const infoActions = el("div", { class: "info-actions" });
 
   const pin = el("button", { class: "btn", type: "button", "aria-pressed": String(!!person.pinned) },
     [person.pinned ? "取消置顶" : "置顶"]);
   pin.onclick = () => { void store.togglePersonPin(personId); };
-  infoActions.append(pin);
+
 
   const editBtn = el("button", { class: "btn" }, ["编辑人物"]);
   editBtn.addEventListener("click", () =>
@@ -79,7 +74,7 @@ export function renderPersonDetail(
   const newResearchBtn = el(
     "button",
     { class: "btn btn-primary" },
-    ["🧠 开始一次研究"]
+    ["开始一次研究"]
   );
   newResearchBtn.addEventListener("click", () =>
     navigate(`/person/${encodeURIComponent(personId)}/new-research`)
@@ -117,7 +112,19 @@ export function renderPersonDetail(
       },
     });
   });
-  infoActions.appendChild(deleteBtn);
+  const management = el("details", { class: "record-actions" }, [
+    el("summary", { class: "btn" }, ["更多操作"]),
+    el("div", { class: "record-actions-list" }, [pin, deleteBtn]),
+  ]);
+  management.open = state.managementOpen;
+  management.ontoggle = () => { state.managementOpen = management.open; };
+  management.onkeydown = event => {
+    if (event.key !== "Escape" || !management.open) return;
+    event.preventDefault();
+    management.open = false;
+    management.querySelector("summary")?.focus();
+  };
+  infoActions.append(management);
   info.appendChild(infoActions);
   content.appendChild(info);
 
@@ -130,11 +137,11 @@ export function renderPersonDetail(
   const basicSection = el("section", { class: "person-basic archive-panel" }, [el("h3", {}, ["基础资料"])]);
   if (hasBasicInfo) {
     const grid = el("div", { class: "basic-grid" });
-    if (person.birthday) grid.appendChild(basicItem("生日", person.birthday));
+    if (person.birthday) grid.appendChild(basicItem("生日", formatCalendarDate(person.birthday)));
     if (person.mbti) grid.appendChild(basicItem("MBTI", person.mbti));
     if (person.gender) grid.appendChild(basicItem("性别", person.gender));
     if (person.description)
-      grid.appendChild(basicItem("描述", person.description));
+      grid.appendChild(basicItem("描述", person.description, true));
     basicSection.appendChild(grid);
   } else {
     basicSection.append(el("p", { class: "archive-empty" }, ["暂无补充资料。"]));
@@ -190,15 +197,6 @@ export function renderPersonDetail(
     }
   }
 
-  const startResearchBtn = el(
-    "button",
-    { class: "btn btn-secondary research-start", type: "button" },
-    ["＋ 开始一次研究"]
-  );
-  startResearchBtn.addEventListener("click", () =>
-    navigate(`/person/${encodeURIComponent(personId)}/new-research`)
-  );
-  researchSection.appendChild(startResearchBtn);
   overview.appendChild(researchSection);
 
   /* ------- 人物判断 ------- */
@@ -245,7 +243,9 @@ export function renderPersonDetail(
 
   container.appendChild(
     renderLayout({
-      title: "人物详情",
+      title: person.name,
+      titleClass: "person-name",
+      subtitle: `人物档案 · ${PERSON_TYPE_LABELS[person.type]}`,
       showBack: true,
       backTo: "/people",
       content,
@@ -267,18 +267,13 @@ function renderPersonMaterialsSection(
   const state = personViewState();
   const summary = el("summary", { class: "person-materials-summary" });
   summary.appendChild(
-    el("span", { class: "person-materials-title" }, ["📁 相关材料"])
+    el("span", { class: "person-materials-title" }, ["相关材料"])
   );
   summary.appendChild(
     el("span", { class: "person-materials-count" }, [
       `（${materials.length} 份）`,
     ])
   );
-  if (materials.length > 0) {
-    summary.appendChild(
-      el("span", { class: "person-materials-hint" }, ["点击展开"])
-    );
-  }
   details.appendChild(summary);
 
   if (materials.length === 0) {
@@ -296,6 +291,7 @@ function renderPersonMaterialsSection(
     type: "search",
     class: "search-input",
     placeholder: "在相关材料中搜索…",
+    "aria-label": "在相关材料中搜索",
   }) as HTMLInputElement;
   const savedQuery = state.query;
   searchInput.value = savedQuery;
@@ -372,7 +368,7 @@ function renderPersonMaterialRow(m: Material): HTMLElement {
   btn.appendChild(el("div", { class: "material-card-title" }, [m.title]));
 
   const meta = el("div", { class: "material-card-meta" });
-  meta.appendChild(el("span", {}, [formatDate(m.date)]));
+  meta.appendChild(el("span", {}, [formatCalendarDate(m.date)]));
   if (m.source) meta.appendChild(el("span", {}, [m.source]));
   btn.appendChild(meta);
 
@@ -465,8 +461,8 @@ function statItem(label: string, value: string): HTMLElement {
   return item;
 }
 
-function basicItem(label: string, value: string): HTMLElement {
-  const item = el("div", { class: "basic-item" });
+function basicItem(label: string, value: string, full = false): HTMLElement {
+  const item = el("div", { class: full ? "basic-item basic-full" : "basic-item" });
   item.appendChild(el("div", { class: "basic-label" }, [label]));
   item.appendChild(el("div", { class: "basic-value" }, [value]));
   return item;

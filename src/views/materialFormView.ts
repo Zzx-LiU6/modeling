@@ -1,7 +1,7 @@
 import { store } from "../store";
 import { bindEditor } from "../navigation";
 import { el, clear } from "../utils/dom";
-import { todayISO } from "../utils/date";
+import { formatCalendarDate, todayISO } from "../utils/date";
 import { byName } from "../utils/librarySort";
 import { renderLayout } from "../components/layout";
 import { showPersonQuickCreate } from "../components/modal";
@@ -30,13 +30,19 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
     list: "material-source-history" });
   source.value = editing?.source ?? "";
   const sources = el("datalist", { id: "material-source-history" }, store.getAllSources().map(s => el("option", { value: s })));
-  const date = el("input", { id: "mat-date", type: "date", "aria-required": "true" });
+  const date = el("input", { id: "mat-date", type: "date", "aria-required": "true", "aria-describedby": "mat-date-help" });
   date.value = editing?.date ?? todayISO();
+  const dateHelp = el("p", { id: "mat-date-help", class: "hint" });
+  const updateDateHelp = () => {
+    dateHelp.textContent = date.value ? formatCalendarDate(date.value) : "请选择年、月、日。";
+  };
+  date.addEventListener("input", updateDateHelp);
+  updateDateHelp();
   const people = personPicker(editing?.personIds ?? []);
   const tags = tagEditor(editing?.tags ?? []);
   const errors = feedback("material-error");
   const metadata = editorSection("归档信息",
-    labeled("发生日期（必填）", date), labeled(editing?.source === "" ? "来源" : "来源（必填）", source), sources, tags.node);
+    labeled("发生日期（必填）", date), dateHelp, labeled(editing?.source === "" ? "来源" : "来源（必填）", source), sources, tags.node);
   const form = el("form", { class: "form archive-editor material-editor" }, [
     el("div", { class: "editor-columns" }, [
       el("div", { class: "editor-stack" }, [
@@ -131,6 +137,8 @@ function tagEditor(initial: string[]) {
   const input = el("input", { id: "mat-tags", placeholder: "输入新标签或搜索已有标签", "aria-describedby": "tags-help" });
   const chips = el("div", { class: "detail-chips", "aria-label": "现有标签" });
   const hints = el("div", { class: "detail-chips", "aria-label": "标签建议" });
+  const recordedGroup = el("div", { class: "tag-group" }, [el("p", {}, ["已选标签"]), chips]);
+  const suggestions = el("div", { class: "tag-group" }, [el("p", {}, ["建议标签"]), hints]);
   const split = (value: string) => value.split(/[,，]/).map(fragment => fragment.trim()).filter(Boolean);
   const values = () => [...recorded, ...split(input.value)];
   function draw() {
@@ -153,6 +161,8 @@ function tagEditor(initial: string[]) {
         };
         return button;
       }));
+    recordedGroup.hidden = recorded.length === 0;
+    suggestions.hidden = hints.childElementCount === 0;
   }
   const add = el("button", { class: "btn", type: "button" }, ["添加为单个标签"]);
   function addExact() {
@@ -169,8 +179,8 @@ function tagEditor(initial: string[]) {
   };
   draw();
   return { values, node: el("div", { class: "editor-tags" }, [
-    labeled("标签", input),
+    recordedGroup, labeled("新增标签", input),
     el("p", { id: "tags-help", class: "hint" }, ["保存时用逗号分隔。含逗号的标签可按原样添加为单个标签。"]),
-    add, chips, hints,
+    add, suggestions,
   ]) };
 }

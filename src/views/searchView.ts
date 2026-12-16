@@ -57,7 +57,7 @@ export function renderSearch(container: HTMLElement) {
   const state = viewState("global-search", () => ({
     query: "", type: "", pages: { 人物: 0, 材料: 0, 研究: 0 }, last: "", entered: false,
   }));
-  const input = el("input", { type: "search", class: "search-input", "aria-label": "跨库搜索",
+  const input = el("input", { type: "text", role: "searchbox", class: "search-input", "aria-label": "跨库搜索",
     placeholder: "姓名、正文、标签或研究笔记" });
   input.value = state.query;
   const type = el("select", { "aria-label": "结果类型", class: "filter-select" },
@@ -94,9 +94,13 @@ export function renderSearch(container: HTMLElement) {
       const section = el("section", { class: "archive-panel search-group", "aria-label": group + "结果" }, [heading]);
       const list = el("ul", { class: "search-hit-list" });
       for (const hit of hits.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
-        const link = el("a", { href: "#" + hit.path, class: "detail-link search-hit-title" }, [hit.title]);
+        const byName = hit.field === "姓名" || hit.field === "标题";
+        const start = hit.matched.index;
+        const end = start + hit.matched[0].length;
+        const link = el("a", { href: "#" + hit.path, class: "detail-link search-hit-title", "aria-label": hit.title },
+          byName ? [hit.title.slice(0, start), el("mark", {}, [hit.matched[0]]), hit.title.slice(end)] : [hit.title]);
         link.onclick = () => { state.last = link.hash; };
-        list.append(el("li", {}, [link, el("small", { class: "search-field" }, [hit.field]), excerpt(hit)]));
+        list.append(el("li", {}, byName ? [link] : [link, el("small", { class: "search-field" }, [hit.field]), excerpt(hit)]));
       }
       section.append(list);
       if (hits.length > PAGE_SIZE) {
@@ -117,7 +121,7 @@ export function renderSearch(container: HTMLElement) {
 
   draw();
   container.append(renderLayout({
-    title: "全局搜索", showBack: true, headerAction: { label: "关闭搜索", onClick: () => back("/") },
+    title: "全局搜索", showBack: true, backLabel: "关闭搜索",
     content: el("div", { class: "detail-stack" }, [
       el("div", { class: "search-toolbar" }, [input, type, clear]), status, results,
     ]),

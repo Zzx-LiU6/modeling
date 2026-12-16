@@ -2,6 +2,7 @@ import type { Material } from "../types/model";
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
+import { formatCalendarDate } from "../utils/date";
 import { renderLayout } from "../components/layout";
 import { renderLibrary } from "../components/library";
 import { byName, recordSorts } from "../utils/librarySort";
@@ -20,6 +21,7 @@ export function renderMaterialLibrary(container: HTMLElement): void {
   }
   const sources = [...new Set(data.materials.map(material => material.source))].sort(byName.compare);
   const tags = [...tagCounts].sort(([a, x], [b, y]) => y - x || byName.compare(a, b));
+  const tagOptions = tags.map(([tag, n]) => [tag, `${tag} · ${n}`] as const);
   const personOptions = [...people].sort((a, b) => byName.compare(a[1], b[1]));
   const newButton = el("button", { class: "btn btn-primary", type: "button" }, ["＋ 新建材料"]);
   newButton.onclick = () => navigate("/materials/new");
@@ -35,7 +37,7 @@ export function renderMaterialLibrary(container: HTMLElement): void {
       filters: [
         { key: "people", label: "相关人物", options: personOptions, note: "同时涉及所选的所有人物。" },
         { key: "source", label: "来源", options: sources.map(source => [source, source || "未填写来源"]) },
-        { key: "tags", label: "标签", searchable: true, options: tags.map(([tag, n]) => [tag, `${tag} · ${n}`]),
+        { key: "tags", label: "标签", searchable: true, options: tagOptions, suggested: tagOptions.slice(0, tags.filter(([, count]) => count >= 2).length),
           note: "同时包含所选的所有标签。按使用次数排序，可搜索低频标签。" },
         { key: "reference", label: "引用状态", options: [["yes", "已被引用"], ["no", "尚未被引用"]] },
       ],
@@ -47,7 +49,7 @@ export function renderMaterialLibrary(container: HTMLElement): void {
       listClass: "material-list", unit: "份材料", empty: "还没有任何材料。点「＋ 新建材料」开始。",
     }),
   ]);
-  container.append(renderLayout({ title: "材料库", showBack: true, backTo: "/", content }));
+  container.append(renderLayout({ title: "材料库", contextualBack: true, backTo: "/", content }));
 }
 
 function renderMaterialRow(material: Material, people: Map<string, string>, count: number, date: string): HTMLElement {
@@ -65,7 +67,7 @@ function renderMaterialRow(material: Material, people: Map<string, string>, coun
   btn.appendChild(titleRow);
 
   const meta = el("div", { class: "material-card-meta" });
-  meta.appendChild(el("span", {}, ["发生 · " + material.date]));
+  meta.appendChild(el("span", {}, ["发生 · " + formatCalendarDate(material.date)]));
   if (date) meta.appendChild(el("span", {}, [date]));
   if (material.source) meta.appendChild(el("span", {}, [material.source]));
   btn.appendChild(meta);

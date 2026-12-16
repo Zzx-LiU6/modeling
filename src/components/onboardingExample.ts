@@ -1,3 +1,4 @@
+import { openDialog } from "../utils/dialog";
 import { el, clear } from "../utils/dom";
 
 const TOTAL_STEPS = 6;
@@ -11,22 +12,13 @@ export function showOnboardingExample(
 ): void {
   let currentStep = 0;
 
-  const backdrop = el("div", {
-    class: "modal-backdrop onboarding-backdrop",
-  });
-  const modal = el("div", { class: "modal onboarding-modal" });
-  backdrop.appendChild(modal);
-  document.body.appendChild(backdrop);
+  const modal = el("dialog", { class: "modal onboarding-modal", "aria-label": "资料归档示例" });
 
-  function cleanup(): void {
-    if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-  }
-
-  function render(): void {
+  function render(): HTMLButtonElement {
     clear(modal);
 
     /* 进度指示 */
-    const indicator = el("div", { class: "onboarding-indicator" });
+    const indicator = el("div", { class: "onboarding-indicator", "aria-hidden": "true" });
     for (let i = 0; i < TOTAL_STEPS; i++) {
       indicator.appendChild(
         el("span", {
@@ -65,7 +57,7 @@ export function showOnboardingExample(
     );
     nextBtn.addEventListener("click", () => {
       if (isLast) {
-        cleanup();
+        close();
         options.onFinish();
         return;
       }
@@ -75,9 +67,11 @@ export function showOnboardingExample(
     actions.appendChild(nextBtn);
 
     modal.appendChild(actions);
+    nextBtn.focus();
+    return nextBtn;
   }
 
-  render();
+  const close = openDialog(modal, render(), () => close());
 }
 
 /* ---------------- 步骤渲染 ---------------- */

@@ -3,7 +3,8 @@ import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
 import { viewState } from "../navigation";
 import { renderLayout } from "../components/layout";
-import { renderAnalysisCard } from "../components/analysisCard";
+import { renderCompactAnalysisCard } from "../components/analysisCard";
+import { formatCalendarDate } from "../utils/date";
 import { showModal } from "../components/modal";
 
 export function renderMaterialDetail(
@@ -33,7 +34,6 @@ export function renderMaterialDetail(
 
   /* ------- 页头 ------- */
   const head = el("section", { class: "material-head" });
-  head.appendChild(el("h2", { class: "material-title" }, [material.title]));
 
   const actions = el("div", { class: "material-actions" });
   const addBtn = el(
@@ -83,7 +83,7 @@ export function renderMaterialDetail(
   const index = el("section", { class: "archive-panel" }, [el("h3", {}, ["材料索引"])]);
   const facts = el("dl", { class: "detail-facts" }, [
     el("dt", {}, ["来源"]), el("dd", {}, [material.source || "未填写"]),
-    el("dt", {}, ["发生日期"]), el("dd", {}, [el("time", { datetime: material.date }, [material.date])]),
+    el("dt", {}, ["发生日期"]), el("dd", {}, [el("time", { datetime: material.date }, [formatCalendarDate(material.date)])]),
   ]);
   const people = el("dd", { class: "detail-chips" });
   for (const person of relatedPeople) {
@@ -118,7 +118,7 @@ export function renderMaterialDetail(
   } else {
     for (const a of analyses) {
       analysisSection.appendChild(
-        renderAnalysisCard(a, { showSubject: true })
+        renderCompactAnalysisCard(a, { reference: true })
       );
     }
   }
@@ -126,7 +126,9 @@ export function renderMaterialDetail(
   content.append(el("div", { class: "detail-columns" }, [panel, aside]));
   const label = () => state.focused ? "退出专注" : "专注阅读";
   const layout = renderLayout({
-    title: "材料详情",
+    title: material.title,
+    titleClass: "material-title",
+    subtitle: "材料详情",
     showBack: true,
     backTo: "/materials",
     content,

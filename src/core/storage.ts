@@ -11,7 +11,7 @@ export type LoadResult =
   | { kind: "migration"; raw: string; version: number; candidate: AppData }
   | { kind: "damaged" | "future" | "unavailable"; raw: string | null; error: string };
 
-export type SaveResult = { ok: true; raw: string } | { ok: false; error: string };
+export type SaveResult = { ok: true; raw: string } | { ok: false; error: string; verificationPending?: true };
 
 // A read must never normalize or write back the only copy of a library.
 export function loadData(): LoadResult {
@@ -78,7 +78,8 @@ export async function saveData(
       } catch {
         // A write may have succeeded even when its verification fails.
       }
-      return { ok: false as const, error: "无法确认写入结果。请先导出副本，重新加载并核对主库。" };
+      return { ok: false as const, verificationPending: true as const,
+        error: "无法确认写入结果。主库可能已变化，请先导出候选副本，再重新读取并核对主库。" };
     });
   } catch (err) {
     return { ok: false, error: "保存失败，未替换原库。" + (err as Error).message };

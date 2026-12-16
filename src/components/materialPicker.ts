@@ -1,4 +1,5 @@
 import { store } from "../store";
+import { formatCalendarDate } from "../utils/date";
 import { el } from "../utils/dom";
 import { labeled, option } from "./editorFields";
 
@@ -74,7 +75,7 @@ export function materialPicker({ selected, subject, excluded, onSelection }: Pic
         if (scope.value === "selected") { refresh(); search.focus(); }
         else renderSelection();
       };
-      const meta = [m.date, m.source, ...m.tags.map(tag => "#" + tag)].filter(Boolean);
+      const meta = [formatCalendarDate(m.date), m.source, ...m.tags.map(tag => "#" + tag)].filter(Boolean);
       list.append(el("label", { class: "material-picker-row" }, [
         input, el("span", { class: "material-picker-info" }, [
           el("strong", { class: "material-picker-title" }, [m.title]),
@@ -82,9 +83,10 @@ export function materialPicker({ selected, subject, excluded, onSelection }: Pic
         ]),
       ]));
     }
+    previous.hidden = next.hidden = pages === 1;
     previous.disabled = page === 1;
     next.disabled = page >= pages;
-    pageInfo.textContent = `第 ${page} / ${pages} 页 · ${results.length} 份`;
+    pageInfo.textContent = pages === 1 ? `共 ${results.length} 份` : `第 ${page} / ${pages} 页 · ${results.length} 份`;
     renderSelection();
   }
 

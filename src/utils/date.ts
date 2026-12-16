@@ -9,6 +9,11 @@ export function formatDate(iso: string): string {
   return `${y}-${m}-${day}`;
 }
 
+export function formatCalendarDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return match ? `${match[1]}年${Number(match[2])}月${Number(match[3])}日` : iso;
+}
+
 export function formatDateTime(iso: string): string {
   if (!iso) return "";
   const d = new Date(iso);

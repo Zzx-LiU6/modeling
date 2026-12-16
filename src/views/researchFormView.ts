@@ -226,12 +226,13 @@ function editEvidence(saved: Evidence[]) {
         Object.entries(STRENGTH_LABELS).map(([key, label]) => option(key, key + " · " + label)));
       strength.value = String(row.strength);
       strength.onchange = () => { row.strength = Number(strength.value) as EvidenceStrength; };
-      const reason = el("input", { id: `evidence-reason-${i}`, maxlength: "500" });
+      const reason = el("textarea", { id: `evidence-reason-${i}`, rows: "4" });
       reason.value = row.reasoning ?? "";
       reason.oninput = () => { row.reasoning = reason.value || undefined; };
       return el("fieldset", { class: "evidence-row editor-repeat" }, [
         el("legend", {}, [`证据 ${i + 1}`]),
-        labeled("认知功能", fn), labeled("证据方向", direction), labeled("强度", strength), labeled("判断理由", reason),
+        labeled("认知功能", fn), labeled("证据方向", direction), labeled("强度", strength),
+        el("div", { class: "evidence-reason" }, [labeled("判断理由", reason)]),
         removeRow(`移除证据 ${i + 1}`, () => { rows.splice(i, 1); draw(); add.focus(); }),
       ]);
     }));

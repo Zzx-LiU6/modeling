@@ -1,5 +1,5 @@
 import { el } from "../utils/dom";
-import { back } from "../navigation";
+import { back, hasContextualBack } from "../navigation";
 import { parseHash } from "../router";
 
 export interface LayoutHeaderAction {
@@ -13,6 +13,9 @@ export interface LayoutOptions {
   subtitle?: string;
   content: HTMLElement;
   showBack?: boolean;
+  contextualBack?: boolean;
+  backLabel?: string;
+  titleClass?: string;
   backTo?: string;
   headerAction?: LayoutHeaderAction;
 }
@@ -54,19 +57,20 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
   const root = el("div", { class: "layout" });
 
   const header = el("header", { class: "app-header" });
-
-  if (options.showBack) {
+  const utility = el("div", { class: "page-utility" });
+  const showBack = options.showBack || (options.contextualBack && hasContextualBack());
+  if (showBack) {
     const backBtn = el("button", { class: "btn btn-back", type: "button" }, [
-      "← 返回",
+      options.backLabel ?? "← 返回",
     ]);
     backBtn.addEventListener("click", () => {
       back(options.backTo ?? "/");
     });
-    header.appendChild(backBtn);
+    utility.append(backBtn);
   }
 
   const titleWrap = el("div", { class: "app-title-wrap" });
-  titleWrap.appendChild(el("h1", { class: "app-title" }, [options.title]));
+  titleWrap.appendChild(el("h1", { tabindex: "-1", class: ["app-title", options.titleClass].filter(Boolean).join(" ") }, [options.title]));
   if (options.subtitle) {
     titleWrap.appendChild(
       el("p", { class: "app-subtitle" }, [options.subtitle])
@@ -88,15 +92,19 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
     header.appendChild(actionBtn);
   }
 
-  if (!["search", "more"].includes(parseHash(location.hash).name)) {
-    header.append(el("a", { class: "btn mobile-search", href: "#/search", "aria-label": "全局搜索" },
+  const route = parseHash(location.hash).name;
+  if (!["search", "more"].includes(route)) {
+    (showBack ? utility : header).append(el("a", { class: "btn mobile-search", href: "#/search", "aria-label": "全局搜索" },
       [el("span", { class: "nav-icon icon-search", "aria-hidden": "true" })]));
   }
-  root.appendChild(header);
+  if (showBack) root.append(utility);
+  root.append(header);
 
   const main = el("main", { class: "app-main" });
   main.appendChild(options.content);
   root.appendChild(main);
 
-  return el("div", { class: "archive-shell" }, [navigation(), root]);
+  const editing = ["newPerson", "editPerson", "newMaterial", "editMaterial",
+    "newResearch", "editResearch", "addAnalysis", "addMaterialsToResearch"].includes(route);
+  return el("div", { class: editing ? "archive-shell archive-edit-mode" : "archive-shell" }, [navigation(), root]);
 }

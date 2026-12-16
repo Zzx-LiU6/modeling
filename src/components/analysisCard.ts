@@ -169,7 +169,7 @@ export function renderAnalysisCard(
   return card;
 }
 
-export function renderCompactAnalysisCard(analysis: Analysis): HTMLElement {
+export function renderCompactAnalysisCard(analysis: Analysis, { reference = false } = {}): HTMLElement {
   const card = el("article", { class: "research-item" });
 
   const titleRow = el("div", { class: "research-item-head" });
@@ -177,7 +177,7 @@ export function renderCompactAnalysisCard(analysis: Analysis): HTMLElement {
   if (analysis.title) {
     const titleBtn = el(
       "button",
-      { type: "button", class: "research-item-title" },
+      { type: "button", class: "research-item-title", title: "查看研究" },
       [analysis.title]
     );
     titleBtn.addEventListener("click", () =>
@@ -189,7 +189,7 @@ export function renderCompactAnalysisCard(analysis: Analysis): HTMLElement {
       "button",
       {
         type: "button",
-        class: "research-item-title research-item-title-untitled",
+        class: "research-item-title research-item-title-untitled", title: "查看研究",
       },
       ["未命名研究"]
     );
@@ -207,14 +207,16 @@ export function renderCompactAnalysisCard(analysis: Analysis): HTMLElement {
   editBtn.addEventListener("click", () =>
     navigate(`/analysis/${encodeURIComponent(analysis.id)}/edit`)
   );
-  titleRow.appendChild(editBtn);
+  if (!reference) titleRow.appendChild(editBtn);
 
   card.appendChild(titleRow);
 
   const matCount = analysis.materialIds.length;
   const meta = el("div", { class: "research-item-meta" });
   meta.appendChild(
-    el("span", {}, [matCount === 0 ? "无引用材料" : `${matCount} 份材料`])
+    el("span", {}, [reference
+      ? store.getPerson(analysis.subjectPersonId ?? "")?.name ?? analysis.subjectLabel
+      : matCount === 0 ? "无引用材料" : `${matCount} 份材料`])
   );
   meta.appendChild(
     el("span", {}, [`更新于 ${formatDateTime(analysis.updatedAt)}`])
@@ -227,7 +229,7 @@ export function renderCompactAnalysisCard(analysis: Analysis): HTMLElement {
     card.appendChild(el("p", { class: "research-item-text" }, [truncated]));
   }
 
-  if (analysis.traits.length > 0) {
+  if (!reference && analysis.traits.length > 0) {
     const chips = el("div", { class: "recent-chips" });
     for (const t of analysis.traits) {
       chips.appendChild(
@@ -237,7 +239,7 @@ export function renderCompactAnalysisCard(analysis: Analysis): HTMLElement {
     card.appendChild(chips);
   }
 
-  if (analysis.evidence.length > 0) {
+  if (!reference && analysis.evidence.length > 0) {
     const chips = el("div", { class: "recent-chips" });
     for (const e of analysis.evidence) {
       chips.appendChild(renderEvidenceChip(e.function, e.direction, e.strength));

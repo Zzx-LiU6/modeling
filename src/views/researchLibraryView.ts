@@ -42,7 +42,7 @@ export function renderResearchLibrary(container: HTMLElement): void {
     card: renderResearchCard, listClass: "rl-list", unit: "条研究",
     empty: "还没有研究。可从人物或材料详情开始。",
   });
-  container.append(renderLayout({ title: "研究库", showBack: true, backTo: "/", content }));
+  container.append(renderLayout({ title: "研究库", contextualBack: true, backTo: "/", content }));
 }
 
 function renderResearchCard(a: Analysis, date: string): HTMLElement {

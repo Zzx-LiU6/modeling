@@ -1,4 +1,5 @@
 import { viewState } from "../navigation";
+import { formatCalendarDate } from "../utils/date";
 import { el } from "../utils/dom";
 
 export type Option = readonly [value: string, label: string];
@@ -8,6 +9,7 @@ export interface FilterGroup {
   options: Option[];
   note?: string;
   searchable?: boolean;
+  suggested?: Option[];
 }
 export interface SortOption<T> {
   label: string;
@@ -21,7 +23,7 @@ interface LibraryState {
   page: number;
   open: boolean;
   selected: Record<string, string[]>;
-  options: Record<string, { query: string; limit: number; offset: number }>;
+  options: Record<string, { query: string; limit: number; offset: number; all: boolean; open: boolean }>;
   from: string;
   to: string;
 }
@@ -93,9 +95,14 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
   }
 
   for (const group of config.filters) {
-    const groupState = state.options[group.key] ??= { query: "", limit: OPTION_STEP, offset: 0 };
-    const field = el("fieldset", { class: "filter-group", "data-filter": group.key },
-      [el("legend", {}, [group.label])]);
+    const groupState = state.options[group.key] ??= {
+      query: "", limit: OPTION_STEP, offset: 0, all: false, open: !matchMedia("(max-width: 640px)").matches,
+    };
+    const section = el("details", { class: "filter-group", "data-filter": group.key });
+    section.open = groupState.open;
+    section.ontoggle = () => { groupState.open = section.open; };
+    const field = el("div", { class: "filter-group-body" });
+    section.append(el("summary", {}, [group.label]), field);
     if (group.note) field.append(el("p", { class: "archive-empty" }, [group.note]));
     const controls = el("div", { class: "filter-options" });
     if (group.options.length > OPTION_STEP || group.searchable) {
@@ -114,7 +121,9 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
       const active = document.activeElement as HTMLElement | null;
       const activeValue = controls.contains(active) ? active?.dataset.value : undefined;
       const keyword = normalize(groupState.query);
-      const matching = keyword ? group.options.filter(option => normalize(option[1]).includes(keyword)) : group.options;
+      const suggested = !keyword && !groupState.all ? group.suggested : undefined;
+      const matching = keyword ? group.options.filter(option => normalize(option[1]).includes(keyword))
+        : suggested ?? group.options;
       if (groupState.offset >= matching.length) groupState.offset = 0;
       const visible = matching.slice(groupState.offset, groupState.offset + groupState.limit);
       const buttons = visible.map(([value, label]) => {
@@ -124,7 +133,9 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
         return button;
       });
       controls.replaceChildren(...buttons);
-      if (matching.length === 0) controls.append(el("span", { class: "archive-empty" }, ["没有匹配选项"]));
+      if (matching.length === 0) {
+        controls.append(el("span", { class: "archive-empty" }, [suggested && group.options.length ? "暂无高频标签" : "没有匹配选项"]));
+      }
       if (groupState.offset > 0) {
         const prev = el("button", { type: "button", class: "btn-link" }, ["上一组选项"]);
         prev.onclick = () => {
@@ -135,7 +146,7 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
         };
         controls.append(prev);
       }
-      if (matching.length > groupState.offset + groupState.limit) {
+      if (!suggested && matching.length > groupState.offset + groupState.limit) {
         const atLimit = groupState.limit >= OPTION_LIMIT;
         const more = el("button", { type: "button", class: "btn-link" },
           [atLimit ? "下一组选项" : "显示更多"]);
@@ -148,10 +159,20 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
         };
         controls.append(more);
       }
+      if (suggested && group.options.length > visible.length) {
+        const all = el("button", { type: "button", class: "btn-link" }, ["查看更多标签"]);
+        all.onclick = () => {
+          groupState.all = true;
+          groupState.limit = visible.length < OPTION_STEP ? OPTION_STEP : OPTION_STEP * 2;
+          drawOptions();
+          controls.querySelector("button")?.focus();
+        };
+        controls.append(all);
+      }
       if (activeValue !== undefined) buttons.find(button => button.dataset.value === activeValue)?.focus();
     }
     field.append(controls);
-    groupGrid.append(field);
+    groupGrid.append(section);
     groupRefresh.push(drawOptions);
   }
 
@@ -182,7 +203,7 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
     }
     if (state.from || state.to) {
       const chip = el("button", { type: "button", class: "filter-chip", "aria-label": "移除日期范围" },
-        [`${state.from || "不限"} 至 ${state.to || "不限"} ×`]);
+        [`${formatCalendarDate(state.from) || "不限"} 至 ${formatCalendarDate(state.to) || "不限"} ×`]);
       chip.onclick = () => { resetDates(); resetPage(); toggle.focus(); };
       selectedWrap.append(chip);
       total++;
@@ -239,7 +260,7 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
     }
   }
   const library = el("div", { class: "catalog" }, [
-    el("div", { class: "catalog-toolbar" }, [query, sort, clear]), selectedWrap, filters, count, results,
+    el("div", { class: "catalog-toolbar" }, [query, sort, clear]), selectedWrap, count, filters, results,
   ]);
   draw();
   return library;

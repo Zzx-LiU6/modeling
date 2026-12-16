@@ -1,5 +1,6 @@
 // History carries only a session token and position. View state and suspended editors live in this tab.
 import { el } from "./utils/dom";
+import { openDialog } from "./utils/dialog";
 
 interface Editor {
   dirty(): boolean;
@@ -12,10 +13,11 @@ interface Entry {
   state: Map<string, unknown>;
   draft?: { nodes: Node[]; editor: Editor; append?(id?: string): void; revision?: number };
   sourceResearch?: Entry;
+  primary: boolean;
 }
 let session = Math.random().toString(36);
-function entry(path: string): Entry {
-  return { path, scroll: 0, expanded: [], state: new Map() };
+function entry(path: string, primary = false): Entry {
+  return { path, primary, scroll: 0, expanded: [], state: new Map() };
 }
 let entries: Entry[] = [];
 let index = 0;
@@ -68,6 +70,9 @@ function show(next: number) {
     if (i < page.expanded.length) node.open = page.expanded[i];
   });
   window.scrollTo(0, page.scroll);
+  if (document.activeElement === document.body && !document.querySelector("dialog[open]")) {
+    root.querySelector<HTMLElement>(".app-title")?.focus({ preventScroll: true });
+  }
 }
 
 export function archiveChanged() {
@@ -81,16 +86,16 @@ export function refreshView() {
   show(index);
 }
 
-function tag(position: number) { return { archiveSession: session, position }; }
+function tag(position: number, primary = false) { return { archiveSession: session, position, primary }; }
 
 function open(path: string, replace = false, page = entry(path)) {
   remember();
   if (replace) {
-    history.replaceState(tag(index), "", "#" + path);
+    history.replaceState(tag(index, page.primary), "", "#" + path);
     entries[index] = page;
     show(index);
   } else {
-    history.pushState(tag(index + 1), "", "#" + path);
+    history.pushState(tag(index + 1, page.primary), "", "#" + path);
     entries.splice(index + 1, Infinity, page);
     show(index + 1);
   }
@@ -173,21 +178,30 @@ function confirmExit(discard: () => void, save: () => void, search?: () => void)
   prompt.append(el("h2", { id: "exit-title" }, ["有未保存的修改"]));
   function action(label: string, fn: () => void, primary = false) {
     const button = el("button", { type: "button", class: primary ? "btn btn-primary" : "btn" }, [label]);
-    button.onclick = () => { prompt.close(); dialog = undefined; fn(); };
+    button.onclick = () => { dismiss(); fn(); };
     prompt.append(button);
+    return button;
   }
-  action("继续编辑", () => {});
+  const continueButton = action("继续编辑", () => {});
   if (search) action("保留草稿并搜索", search);
   action("放弃修改", discard);
   action("保存并退出", save, true);
   dialog = prompt;
-  prompt.onclose = () => { if (dialog === prompt) dialog = undefined; prompt.remove(); };
-  document.body.append(prompt);
-  prompt.showModal();
+  function dismiss() {
+    dialog = undefined;
+    close();
+  }
+  const close = openDialog(prompt, continueButton, dismiss);
 }
 
-export function navigate(path: string) {
-  if (entries[index]?.path !== path) guard(() => open(path), path === "/search");
+export function hasContextualBack() {
+  return index > 0 && !entries[index].primary;
+}
+
+export function navigate(path: string, primary = false) {
+  if (entries[index]?.path !== path) {
+    guard(() => open(path, false, entry(path, primary)), path === "/search");
+  }
 }
 export function redirect(path: string) { open(path, true); }
 export function back(fallback: string) {
@@ -216,15 +230,16 @@ export function startNavigation(container: HTMLElement, draw: () => void, report
     session = previous.archiveSession;
     index = previous.position;
   }
-  entries[index] = entry(path());
-  history.replaceState(tag(index), "");
+  const primary = previous?.archiveSession === session && previous.primary === true;
+  entries[index] = entry(path(), primary);
+  history.replaceState(tag(index, primary), "");
   history.scrollRestoration = "manual";
 
   document.addEventListener("click", event => {
     const anchor = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#/"]');
     if (!anchor || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    navigate(anchor.hash.slice(1));
+    navigate(anchor.hash.slice(1), !!anchor.closest(".archive-nav"));
   });
   window.addEventListener("popstate", () => {
     let next = history.state?.archiveSession === session ? history.state.position as number : -1;
@@ -235,7 +250,7 @@ export function startNavigation(container: HTMLElement, draw: () => void, report
       next = index + 1;
       history.replaceState(tag(next), "");
     } else if (!entries[next]) {
-      entries[next] = entry(path());
+      entries[next] = entry(path(), history.state?.primary === true);
     }
     if (afterUndo && next === index) {
       const ask = afterUndo;

@@ -64,5 +64,5 @@ export function renderPeople(container: HTMLElement): void {
     card: (row, date) => renderPersonCard(row.person, row, date),
     listClass: "person-list", unit: "位人物", empty: "还没有人物档案。点击「新建人物」开始记录。",
   })]);
-  container.append(renderLayout({ title: "人物档案", showBack: true, backTo: "/", content }));
+  container.append(renderLayout({ title: "人物档案", contextualBack: true, backTo: "/", content }));
 }

@@ -45,7 +45,7 @@ export function renderPersonCard(person: Person, counts = readCounts(person.id),
       "aria-label": person.pinned ? "取消置顶" : "置顶",
       "aria-pressed": String(!!person.pinned),
     },
-    [person.pinned ? "📌" : "📍"]
+    [el("span", { class: "nav-icon icon-pin", "aria-hidden": "true" })]
   );
   pinBtn.addEventListener("click", (e) => {
     e.stopPropagation();

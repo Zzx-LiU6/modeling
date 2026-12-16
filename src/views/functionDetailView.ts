@@ -45,7 +45,7 @@ export function renderFunctionDetail(
     el("h2", {}, [`${cogFn} · ${FUNCTION_DESCRIPTIONS[cogFn]}`])
   );
 
-  const stats = el("div", { class: "function-stats" });
+  const stats = el("dl", { class: "function-stats" });
   stats.appendChild(
     statItem("综合倾向", TENDENCY_LABELS[model.overallTendency])
   );
@@ -55,14 +55,15 @@ export function renderFunctionDetail(
   stats.appendChild(
     statItem("证据充分度", EVIDENCE_LEVEL_LABELS[model.evidenceLevel])
   );
-  stats.appendChild(statItem("支持", `${model.supportCount} 条`));
-  stats.appendChild(statItem("反证", `${model.againstCount} 条`));
-  stats.appendChild(statItem("支持权重", String(model.supportWeight)));
-  stats.appendChild(statItem("反证权重", String(model.againstWeight)));
-  stats.appendChild(statItem("净权重", String(model.netWeight)));
-  stats.appendChild(statItem("支持分", String(model.confidenceScore)));
-  header.appendChild(stats);
-  header.append(el("p", { class: "note" }, ["结果来自人工记录的证据，对应当前研究资料。"]));
+  const breakdown = el("dl", { class: "function-breakdown" });
+  breakdown.appendChild(statItem("支持证据", `${model.supportCount} 条`));
+  breakdown.appendChild(statItem("反向证据", `${model.againstCount} 条`));
+  breakdown.appendChild(statItem("支持权重", String(model.supportWeight)));
+  breakdown.appendChild(statItem("反向权重", String(model.againstWeight)));
+  breakdown.appendChild(statItem("净权重", String(model.netWeight)));
+  breakdown.appendChild(statItem("支持分", String(model.confidenceScore)));
+  header.append(stats, el("p", { class: "note" }, ["结果基于当前人工记录的证据，不能作为经过验证的人格测量结论。"]),
+    el("details", { class: "calculation-details" }, [el("summary", {}, ["查看计算明细"]), breakdown]));
 
   if (model.overallTendency === "balanced") {
     header.appendChild(
@@ -119,7 +120,7 @@ export function renderFunctionDetail(
 
 function statItem(label: string, value: string): HTMLElement {
   const item = el("div", { class: "stat-item" });
-  item.appendChild(el("div", { class: "stat-label" }, [label]));
-  item.appendChild(el("div", { class: "stat-value" }, [value]));
+  item.appendChild(el("dt", { class: "stat-label" }, [label]));
+  item.appendChild(el("dd", { class: "stat-value" }, [value]));
   return item;
 }

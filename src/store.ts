@@ -62,7 +62,7 @@ export class Store {
   private base: LoadResult = loadData();
   private busy = false;
   private listeners = new Set<Listener>();
-  onMessage?: (kind: "error" | "notice", message: string, draft?: AppData) => void;
+  onMessage?: (kind: "error" | "notice", message: string, draft?: AppData, verificationPending?: true) => void;
   onBusy?: (busy: boolean) => void;
 
   constructor() {
@@ -111,7 +111,7 @@ export class Store {
       if (operation === "edit") candidate.app.updatedAt = new Date().toISOString();
       const result = await saveData(candidate, this.base.raw, operation !== "edit");
       if (!result.ok) {
-        this.onMessage?.("error", result.error, candidate);
+        this.onMessage?.("error", result.error, candidate, result.verificationPending);
         return false;
       }
       // Commit precisely what was stored, detached from form inputs and import previews.
