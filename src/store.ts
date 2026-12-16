@@ -8,12 +8,14 @@ import type {
   MaterialFilters,
 } from "./types/model";
 import type { PersonType } from "./types/enums";
-import { loadData, saveData, type LoadResult } from "./core/storage";
+import { STORAGE_KEY, loadData, saveData, type LoadResult } from "./core/storage";
 import { createEmptyAppData } from "./core/schema";
 import { checkEvidenceMultiplicity } from "./core/evidence";
 import { generateId } from "./utils/id";
 
 type Listener = () => void;
+export type EditorVersion = Readonly<{ data: AppData; generation: number }>;
+type Addition = { table: "people" | "materials"; id: string };
 
 export interface NewPersonInput {
   name: string;
@@ -24,7 +26,7 @@ export interface NewPersonInput {
   gender?: string;
 }
 
-export type UpdatePersonInput = NewPersonInput;
+export type UpdatePersonInput = Partial<NewPersonInput>;
 
 export interface NewMaterialInput {
   date: string;
@@ -35,7 +37,7 @@ export interface NewMaterialInput {
   personIds?: string[];
 }
 
-export type UpdateMaterialInput = NewMaterialInput;
+export type UpdateMaterialInput = Partial<NewMaterialInput>;
 
 export interface NewAnalysisInput {
   subjectPersonId: string;
@@ -47,15 +49,9 @@ export interface NewAnalysisInput {
   evidence: Evidence[];
 }
 
-export interface UpdateAnalysisInput {
+export type UpdateAnalysisInput = Partial<Omit<NewAnalysisInput, "subjectPersonId"> & {
   subjectPersonId: string | null;
-  title?: string;
-  materialIds: string[];
-  excerpt?: string;
-  interpretation?: string;
-  traits: Trait[];
-  evidence: Evidence[];
-}
+}>;
 
 function byMaterialDate(a: Material, b: Material): number {
   return (b.date || b.createdAt).localeCompare(a.date || a.createdAt);
@@ -64,6 +60,8 @@ function byMaterialDate(a: Material, b: Material): number {
 export class Store {
   private data: AppData;
   private base: LoadResult = loadData();
+  private generation = 0;
+  private addition?: Addition & { before: AppData; after: AppData };
   private busy = false;
   private listeners = new Set<Listener>();
   onMessage?: (kind: "error" | "notice", message: string, draft?: AppData, verificationPending?: true) => void;
@@ -80,6 +78,21 @@ export class Store {
 
   getData(): AppData {
     return this.data;
+  }
+
+  editorVersion(): EditorVersion {
+    return { data: this.data, generation: this.generation };
+  }
+
+  editorStorageMatches(): boolean {
+    try { return localStorage.getItem(STORAGE_KEY) === this.base.raw; }
+    catch { return false; }
+  }
+
+  verifiedAddition(before: EditorVersion, table: Addition["table"], id: string): EditorVersion | undefined {
+    const receipt = this.addition;
+    if (receipt?.before === before.data && receipt.after === this.data && this.generation === before.generation
+        && receipt.table === table && receipt.id === id) return this.editorVersion();
   }
 
   setError(message: string): void {
@@ -102,7 +115,7 @@ export class Store {
 
   private async persist(
     candidate: AppData, operation: "edit" | "import" | "migration" = "edit",
-    redraw = true
+    redraw = true, addition?: Addition
   ): Promise<boolean> {
     if (this.busy) return false;
     if (!("data" in this.base) && operation !== "migration") {
@@ -119,7 +132,10 @@ export class Store {
         return false;
       }
       // Commit precisely what was stored, detached from form inputs and import previews.
+      const before = this.data;
       this.data = JSON.parse(result.raw);
+      if (operation !== "edit") this.generation++;
+      this.addition = addition && { ...addition, before, after: this.data };
       this.base = { kind: "ready", raw: result.raw, data: this.data };
       const message = operation === "import" ? "导入成功。" :
         operation === "migration" ? "原件已备份，迁移成功。" :
@@ -178,7 +194,7 @@ export class Store {
       updatedAt: now,
     };
     data.people.push(person);
-    return await this.persist(data, "edit", !inline) ? person : undefined;
+    return await this.persist(data, "edit", !inline, { table: "people", id: person.id }) ? person : undefined;
   }
 
   async updatePerson(id: string, input: UpdatePersonInput): Promise<boolean> {
@@ -186,15 +202,17 @@ export class Store {
     const person = data.people.find((p) => p.id === id);
     if (!person) return false;
     const now = new Date().toISOString();
-    person.name = input.name.trim();
-    person.type = input.type;
-    person.description = input.description?.trim() || undefined;
-    person.birthday = input.birthday?.trim() || undefined;
-    person.mbti = input.mbti?.trim() || undefined;
-    person.gender = input.gender?.trim() || undefined;
+    const previousName = person.name;
+    if (input.name !== undefined && input.name !== previousName) person.name = input.name.trim();
+    if (input.type !== undefined) person.type = input.type;
+    for (const field of ["description", "birthday", "mbti", "gender"] as const) {
+      if (field in input && input[field] !== person[field]) person[field] = input[field]?.trim() || undefined;
+    }
     person.updatedAt = now;
-    for (const a of data.analyses) {
-      if (a.subjectPersonId === id) a.subjectLabel = person.name;
+    if (person.name !== previousName) {
+      for (const a of data.analyses) {
+        if (a.subjectPersonId === id) a.subjectLabel = person.name;
+      }
     }
     return this.persist(data);
   }
@@ -314,7 +332,7 @@ export class Store {
       if (person) person.updatedAt = now;
     }
 
-    return await this.persist(data) ? material : undefined;
+    return await this.persist(data, "edit", true, { table: "materials", id: material.id }) ? material : undefined;
   }
 
   async updateMaterial(id: string, input: UpdateMaterialInput): Promise<boolean> {
@@ -323,12 +341,12 @@ export class Store {
     if (!material) return false;
     const now = new Date().toISOString();
 
-    material.date = input.date;
-    material.source = input.source.trim();
-    material.title = input.title.trim();
-    material.content = input.content;
-    material.tags = input.tags ?? [];
-    material.personIds = [...(input.personIds ?? [])];
+    if (input.date !== undefined) material.date = input.date;
+    if (input.source !== undefined && input.source !== material.source) material.source = input.source.trim();
+    if (input.title !== undefined && input.title !== material.title) material.title = input.title.trim();
+    if (input.content !== undefined) material.content = input.content;
+    if ("tags" in input) material.tags = input.tags ?? [];
+    if ("personIds" in input) material.personIds = [...(input.personIds ?? [])];
     material.updatedAt = now;
 
     for (const pid of material.personIds) {
@@ -417,32 +435,29 @@ export class Store {
     const data = this.draft();
     const analysis = data.analyses.find((a) => a.id === id);
     if (!analysis) return false;
-    checkEvidenceMultiplicity(input.evidence, analysis.evidence);
+    if (input.evidence !== undefined) checkEvidenceMultiplicity(input.evidence, analysis.evidence);
     if (analysis.subjectPersonId !== null && input.subjectPersonId === null) {
       throw new Error("请保留有效的研究对象。");
     }
-    if (analysis.materialIds.length > 0 && input.materialIds.length === 0) {
+    if (analysis.materialIds.length > 0 && input.materialIds?.length === 0) {
       throw new Error("请至少保留一份相关材料。");
     }
     const now = new Date().toISOString();
 
-    if (input.subjectPersonId !== null) {
+    if (input.subjectPersonId !== undefined && input.subjectPersonId !== analysis.subjectPersonId) {
       const person = data.people.find(
         (p) => p.id === input.subjectPersonId
       );
       if (!person) throw new Error("研究人物不存在。");
       analysis.subjectPersonId = person.id;
       analysis.subjectLabel = person.name;
-    } else {
-      analysis.subjectPersonId = null;
     }
-
-    if (input.title !== analysis.title) analysis.title = input.title?.trim() || undefined;
-    analysis.materialIds = [...input.materialIds];
-    if (input.excerpt !== analysis.excerpt) analysis.excerpt = input.excerpt?.trim() || undefined;
-    if (input.interpretation !== analysis.interpretation) analysis.interpretation = input.interpretation?.trim() || undefined;
-    analysis.traits = input.traits;
-    analysis.evidence = input.evidence;
+    for (const field of ["title", "excerpt", "interpretation"] as const) {
+      if (field in input && input[field] !== analysis[field]) analysis[field] = input[field]?.trim() || undefined;
+    }
+    if (input.materialIds !== undefined) analysis.materialIds = [...input.materialIds];
+    if (input.traits !== undefined) analysis.traits = input.traits;
+    if (input.evidence !== undefined) analysis.evidence = input.evidence;
     analysis.updatedAt = now;
 
     const person = analysis.subjectPersonId

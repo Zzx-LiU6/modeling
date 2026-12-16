@@ -1,11 +1,11 @@
 import { store } from "../store";
-import { bindEditor } from "../navigation";
+import { beginEditorPersonAddition, bindEditor } from "../navigation";
 import { el, clear } from "../utils/dom";
 import { formatCalendarDate, todayISO } from "../utils/date";
 import { byName } from "../utils/librarySort";
 import { renderLayout } from "../components/layout";
 import { showPersonQuickCreate } from "../components/modal";
-import { editorActions, editorSection, feedback, labeled } from "../components/editorFields";
+import { changedFields, editorActions, editorSection, feedback, labeled, readText } from "../components/editorFields";
 import { PERSON_TYPE_LABELS } from "../types/enums";
 
 export interface MaterialFormOptions { editMaterialId?: string }
@@ -22,13 +22,12 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
   }
   const backTo = editing ? `/materials/${encodeURIComponent(editing.id)}` : "/materials";
   const title = el("input", { id: "mat-title", maxlength: "120", "aria-required": "true" });
-  title.value = editing?.title ?? "";
+  const readTitle = readText(title, editing?.title, "");
   const content = el("textarea", { id: "mat-content", rows: "14", "aria-required": "true" });
-  content.value = editing?.content ?? "";
-  const initialContent = content.value;
+  const readContent = readText(content, editing?.content, "");
   const source = el("input", { id: "mat-source", maxlength: "80", "aria-required": String(editing?.source !== ""),
     list: "material-source-history" });
-  source.value = editing?.source ?? "";
+  const readSource = readText(source, editing?.source, "");
   const sources = el("datalist", { id: "material-source-history" }, store.getAllSources().map(s => el("option", { value: s })));
   const date = el("input", { id: "mat-date", type: "date", "aria-required": "true", "aria-describedby": "mat-date-help" });
   date.value = editing?.date ?? todayISO();
@@ -55,31 +54,35 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
   ]);
   form.addEventListener("input", errors.reset);
 
-  bindEditor(form, () => [date.value, source.value, title.value, content.value, tags.values(), [...people.selected]], async () => {
-    errors.reset();
-    if (!title.value.trim()) { errors.show("请填写标题。", title); return; }
-    if (!content.value.trim()) { errors.show("请填写原始材料。", content); return; }
-    if (!date.value) { errors.show("请填写发生日期。", date); return; }
-    if (!source.value.trim() && editing?.source !== "") { errors.show("请填写来源。", source); return; }
-    // Textareas normalize CRLF on read. Preserve the exact original for untouched text.
-    let body = content.value;
-    if (editing) {
-      if (body === initialContent) body = editing.content;
-      else if (editing.content.includes("\r\n") && !/[\r\n]/.test(editing.content.replace(/\r\n/g, ""))) {
-        body = body.replace(/\n/g, "\r\n");
-      }
+  const values = () => {
+    let body = readContent();
+    if (editing && body !== editing.content && editing.content.includes("\r\n")
+        && !/[\r\n]/.test(editing.content.replace(/\r\n/g, ""))) {
+      body = body.replace(/\n/g, "\r\n");
     }
-    const input = {
-      date: date.value, source: source.value, title: title.value, content: body,
+    return {
+      date: date.value, source: readSource(), title: readTitle(), content: body,
       tags: tags.values(), personIds: [...people.selected],
     };
+  };
+  bindEditor(form, values, async () => {
+    errors.reset();
+    const input = values();
+    if (!input.title.trim()) { errors.show("请填写标题。", title); return; }
+    if (!input.content.trim()) { errors.show("请填写原始材料。", content); return; }
+    if (!input.date) { errors.show("请填写发生日期。", date); return; }
+    if (!input.source.trim() && input.source !== editing?.source && editing?.source !== "") {
+      errors.show("请填写来源。", source); return;
+    }
     if (editing) {
-      if (await store.updateMaterial(editing.id, input)) return backTo;
+      if (await store.updateMaterial(editing.id, changedFields(editing, input))) return backTo;
     } else {
       const material = await store.addMaterial(input);
       if (material) return `/materials/${encodeURIComponent(material.id)}`;
     }
-  });
+  }, () => [["materials", editing?.id],
+    ...[...new Set([...(editing?.personIds ?? []), ...people.selected])].map(id => ["people", id] as const),
+  ], [people.node]);
   container.append(renderLayout({ title: editing ? "编辑材料" : "新建材料", content: form, showBack: true, backTo }));
 }
 
@@ -114,8 +117,10 @@ function personPicker(initial: string[]) {
   }
   search.oninput = draw;
   create.onclick = () => showPersonQuickCreate(async input => {
+    const apply = beginEditorPersonAddition();
+    if (!apply) return false;
     const person = await store.addPerson(input, true);
-    if (!person) return false;
+    if (!person || !apply(person.id)) return false;
     selected.add(person.id);
     draw();
     return true;

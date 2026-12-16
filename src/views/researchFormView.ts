@@ -7,7 +7,7 @@ import {
 } from "../types/enums";
 import type { Evidence, Trait } from "../types/model";
 import { renderLayout } from "../components/layout";
-import { editorActions, editorSection, feedback, labeled, option } from "../components/editorFields";
+import { changedFields, editorActions, editorSection, feedback, labeled, option, readText } from "../components/editorFields";
 import { materialPicker } from "../components/materialPicker";
 import { checkEvidenceMultiplicity, evidenceCounts } from "../core/evidence";
 
@@ -30,7 +30,6 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     }));
     return;
   }
-  const original = JSON.stringify(editing);
   const people = store.getPeople();
   const backTo = editing ? `/analysis/${encodeURIComponent(editing.id)}`
     : material ? `/materials/${encodeURIComponent(material.id)}`
@@ -90,13 +89,11 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
   }
 
   const title = el("input", { id: "research-title", maxlength: "200" });
-  title.value = editing?.title ?? "";
+  const readTitle = readText(title, editing?.title);
   const excerpt = el("textarea", { id: "research-excerpt", rows: "3", maxlength: "1000", placeholder: "引用片段（可选）" });
-  excerpt.value = editing?.excerpt ?? "";
-  const initialExcerpt = excerpt.value;
+  const readExcerpt = readText(excerpt, editing?.excerpt);
   const interpretation = el("textarea", { id: "research-interpretation", rows: "7", maxlength: "4000", placeholder: "我的观察（可选）" });
-  interpretation.value = editing?.interpretation ?? "";
-  const initialInterpretation = interpretation.value;
+  const readInterpretation = readText(interpretation, editing?.interpretation);
 
   const traits = editTraits(editing?.traits ?? []);
   const evidence = editEvidence(editing?.evidence ?? []);
@@ -116,8 +113,14 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     errors.node, editorActions(editing ? "保存" : "保存研究", backTo),
   );
 
-  bindEditor(form, () => [subjectId(), [...selected], title.value, excerpt.value,
-    interpretation.value, traits.rows, evidence.rows], async () => {
+  const values = () => ({
+    subjectPersonId: subjectId(), materialIds: [...selected],
+    title: readTitle(),
+    excerpt: readExcerpt(),
+    interpretation: readInterpretation(),
+    traits: traits.rows, evidence: evidence.rows,
+  });
+  bindEditor(form, values, async () => {
     errors.reset();
     const id = subjectId();
     if (!editing && !id) { errors.show("请选择有效的研究对象。", subjectSelect); return; }
@@ -131,22 +134,11 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
       errors.show("请填写这条人物判断的名称。", traits.node.querySelector<HTMLInputElement>(`#trait-name-${emptyTrait}`) ?? undefined);
       return;
     }
-    const input = {
-      title: title.value,
-      materialIds: [...selected],
-      excerpt: editing && excerpt.value === initialExcerpt ? editing.excerpt : excerpt.value,
-      interpretation: editing && interpretation.value === initialInterpretation ? editing.interpretation : interpretation.value,
-      traits: traits.rows,
-      evidence: evidence.rows,
-    };
+    const input = values();
     try {
       checkEvidenceMultiplicity(input.evidence, editing?.evidence);
       if (editing) {
-        if (JSON.stringify(store.getAnalysis(editing.id)) !== original) {
-          store.setError("原研究已更改，请保留当前输入并核对最新记录。");
-          return;
-        }
-        if (await store.updateAnalysis(editing.id, { ...input, subjectPersonId: id })) return backTo;
+        if (await store.updateAnalysis(editing.id, changedFields(editing, input))) return backTo;
       } else if (id) {
         const created = await store.addAnalysis({ ...input, subjectPersonId: id });
         if (created) return `/analysis/${encodeURIComponent(created.id)}`;
@@ -154,7 +146,9 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     } catch (error) {
       errors.show(error instanceof Error ? error.message : String(error));
     }
-  });
+  }, () => [["analyses", editing?.id], ["people", subjectId()], ["materials", material?.id],
+    ...[...new Set([...(editing?.materialIds ?? []), ...selected])].map(id => ["materials", id] as const),
+  ], [subjectSelect, picker.node, create]);
 
   container.append(renderLayout({
     title: editing ? "编辑研究" : "开始一次研究", content: form, showBack: true, backTo,
@@ -175,10 +169,14 @@ function editTraits(saved: Trait[]) {
     list.replaceChildren(...rows.map((row, i) => {
       const name = el("input", { id: `trait-name-${i}`, maxlength: "80", "aria-required": "true" });
       const description = el("input", { id: `trait-description-${i}`, maxlength: "500" });
-      name.value = row.name;
-      description.value = row.description ?? "";
-      name.oninput = () => { row.name = name.value; };
-      description.oninput = () => { row.description = description.value || undefined; };
+      const readName = readText(name, row.name, "");
+      const readDescription = readText(description, row.description);
+      const originalDescription = row.description;
+      name.oninput = () => { row.name = readName(); };
+      description.oninput = () => {
+        const value = readDescription();
+        row.description = value === originalDescription ? originalDescription : value || undefined;
+      };
       return el("fieldset", { class: "trait-row editor-repeat" }, [
         el("legend", {}, [`判断 ${i + 1}`]),
         labeled("名称（必填）", name), labeled("描述", description),
@@ -227,8 +225,12 @@ function editEvidence(saved: Evidence[]) {
       strength.value = String(row.strength);
       strength.onchange = () => { row.strength = Number(strength.value) as EvidenceStrength; };
       const reason = el("textarea", { id: `evidence-reason-${i}`, rows: "4" });
-      reason.value = row.reasoning ?? "";
-      reason.oninput = () => { row.reasoning = reason.value || undefined; };
+      const readReason = readText(reason, row.reasoning);
+      const originalReason = row.reasoning;
+      reason.oninput = () => {
+        const value = readReason();
+        row.reasoning = value === originalReason ? originalReason : value || undefined;
+      };
       return el("fieldset", { class: "evidence-row editor-repeat" }, [
         el("legend", {}, [`证据 ${i + 1}`]),
         labeled("认知功能", fn), labeled("证据方向", direction), labeled("强度", strength),

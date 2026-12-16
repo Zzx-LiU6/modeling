@@ -27,6 +27,8 @@ export function renderAddMaterials(container: HTMLElement, analysisId: string): 
   bindEditor(content, () => [...selected], async () => {
     if (selected.size && !await store.addMaterialsToAnalysis(analysisId, [...selected])) return;
     return target;
-  });
+  }, () => [["analyses", analysisId], ["people", research.subjectPersonId],
+    ...[...new Set([...research.materialIds, ...selected])].map(id => ["materials", id] as const),
+  ], [picker.node]);
   container.append(renderLayout({ title: "添加相关材料", showBack: true, backTo: target, content }));
 }

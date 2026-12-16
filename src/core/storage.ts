@@ -3,7 +3,7 @@ import { createEmptyAppData, SCHEMA_VERSION } from "./schema";
 import { migrateToCurrent } from "./migrations";
 import { assertCurrent, parseLibraryJSON, record } from "./validation";
 
-const STORAGE_KEY = "cognitive-model:data";
+export const STORAGE_KEY = "cognitive-model:data";
 export const BACKUP_PREFIX = "cognitive-model:original:";
 
 export type LoadResult =

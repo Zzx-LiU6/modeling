@@ -357,3 +357,39 @@ test('R3 release person material query preserves shared links and date order', (
   assert.deepEqual(store.getMaterialsForPerson('p').map(m => m.id), ['recent', 'm', 'same-day']);
   assert.deepEqual(store.getMaterialsForPerson('other').map(m => m.id), ['independent', 'recent']);
 });
+
+test('F02 partial updates preserve historical text and propagate only an explicit rename', async () => {
+  const d = fixture();
+  d.people[0] = { ...d.people[0], name: ' 人\r\n名 ', description: ' 描述\n第二段\r ', gender: '' };
+  d.materials[0] = { ...d.materials[0], source: ' 原\r\n来源 ', tags: ['逗,号', '重复', '重复'] };
+  d.analyses[0] = { ...d.analyses[0], subjectLabel: d.people[0].name, title: ' 旧\r标题 ', excerpt: '' };
+  entries.set(key, JSON.stringify(d));
+  const s = new Store();
+  assert.ok(await s.updatePerson('p', { birthday: '2000-01-02' }));
+  assert.ok(await s.updateMaterial('m', { title: '新标题' }));
+  assert.ok(await s.updateAnalysis('r', { interpretation: '新笔记' }));
+  const committed = JSON.parse(entries.get(key));
+  assert.deepEqual({ ...committed.people[0], updatedAt: stamp.updatedAt }, { ...d.people[0], birthday: '2000-01-02' });
+  assert.deepEqual({ ...committed.materials[0], updatedAt: stamp.updatedAt }, { ...d.materials[0], title: '新标题' });
+  assert.deepEqual({ ...committed.analyses[0], updatedAt: stamp.updatedAt }, { ...d.analyses[0], interpretation: '新笔记' });
+  assert.ok(await s.updatePerson('p', { name: ' 明确改名 ', gender: undefined }));
+  const renamed = JSON.parse(entries.get(key));
+  assert.equal(renamed.analyses[0].subjectLabel, '明确改名');
+  assert.ok(!Object.hasOwn(renamed.people[0], 'gender'));
+  assert.ok(!Object.hasOwn(renamed.people[0], 'mbti'));
+});
+
+test('F01 editor receipts identify only the confirmed addition in the same generation', async () => {
+  entries.set(key, JSON.stringify(fixture()));
+  const s = new Store();
+  const before = s.editorVersion();
+  const person = await s.addPerson({ name: '合成新增人物', type: 'friend' }, true);
+  assert.ok(person);
+  assert.equal(s.verifiedAddition(before, 'people', person.id)?.data, s.getData());
+  assert.equal(s.verifiedAddition(before, 'materials', person.id), undefined);
+  assert.equal(s.verifiedAddition(before, 'people', 'p'), undefined);
+  const added = s.editorVersion();
+  assert.ok(await s.replaceAll(structuredClone(s.getData()), s.getData()));
+  assert.equal(s.editorVersion().generation, added.generation + 1);
+  assert.equal(s.verifiedAddition(before, 'people', person.id), undefined);
+});

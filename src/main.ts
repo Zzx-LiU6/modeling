@@ -115,8 +115,7 @@ function render(route: Route): void {
   }
 }
 
-startNavigation(app, () => render(parseHash(window.location.hash)),
-  () => store.setError("资料库在搜索期间已变更。请保留当前输入并核对最新资料后再编辑。"));
+startNavigation(app, () => render(parseHash(window.location.hash)));
 store.subscribe(archiveChanged);
 
 /* 首次访问：无数据且未 onboarded 时弹欢迎 */

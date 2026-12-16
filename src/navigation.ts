@@ -1,17 +1,28 @@
 // History carries only a session token and position. View state and suspended editors live in this tab.
 import { el } from "./utils/dom";
 import { openDialog } from "./utils/dialog";
+import { downloadJSON } from "./core/importExport";
+import { store, type EditorVersion } from "./store";
+
+export type DraftDependency = readonly [table: "people" | "materials" | "analyses", id: string | null | undefined];
 
 interface Editor {
+  form: HTMLFormElement;
+  baseline: EditorVersion;
+  values(): unknown;
+  dependencies(): DraftDependency[];
+  fixedChoices: HTMLElement[];
   dirty(): boolean;
   save(): Promise<string | void>;
+  searchSuspended?: boolean;
+  review?: string;
 }
 interface Entry {
   path: string;
   scroll: number;
   expanded: boolean[];
   state: Map<string, unknown>;
-  draft?: { nodes: Node[]; editor: Editor; append?(id?: string): void; revision?: number };
+  draft?: { nodes: Node[]; editor: Editor; append?(id: string): void };
   sourceResearch?: Entry;
   primary: boolean;
 }
@@ -23,8 +34,6 @@ let entries: Entry[] = [];
 let index = 0;
 let root: HTMLElement;
 let render: () => void;
-let staleDraft: () => void;
-let revision = 0;
 let editor: Editor | undefined;
 let busy = false;
 let dialog: HTMLDialogElement | undefined;
@@ -57,10 +66,8 @@ function show(next: number) {
   if (page.draft) {
     const draft = page.draft;
     root.replaceChildren(...draft.nodes);
-    editor = draft.revision !== undefined && draft.revision !== revision
-      ? { ...draft.editor, save: async () => { staleDraft(); } }
-      : draft.editor;
-    draft.append?.();
+    editor = draft.editor;
+    checkEditor(editor, true);
     delete page.draft;
   } else {
     render();
@@ -76,7 +83,7 @@ function show(next: number) {
 }
 
 export function archiveChanged() {
-  revision++;
+  if (editor && editor.baseline.generation !== store.editorVersion().generation) checkEditor(editor);
   refreshView();
 }
 
@@ -108,14 +115,17 @@ function traverse(delta: number) {
 
 async function submit(exit?: () => void) {
   if (busy || !editor) return;
+  const active = editor;
+  if (!checkEditor(active)) { store.setError(active.review!); return; }
   busy = true;
   try {
-    const target = await editor.save();
+    const target = await active.save();
     if (!target) return;
     editor = undefined;
     const parent = entries[index].sourceResearch;
-    if (parent?.draft?.append) {
-      parent.draft.append(decodeURIComponent(target.slice("/materials/".length)));
+    if (parent?.draft?.append && target.startsWith("/materials/")) {
+      const id = decodeURIComponent(target.slice("/materials/".length));
+      if (advanceForAddition(parent.draft.editor, active.baseline, "materials", id)) parent.draft.append(id);
       // Forward history now points at the saved material, with no second create form.
       const current = entries[index];
       current.path = target;
@@ -132,10 +142,69 @@ async function submit(exit?: () => void) {
   } finally { busy = false; }
 }
 
-export function bindEditor(form: HTMLFormElement, values: () => unknown, save: Editor["save"]) {
-  const baseline = JSON.stringify(values());
+function readDependencies(data: EditorVersion["data"], dependencies: DraftDependency[]) {
+  return dependencies.flatMap(([table, id]) => id == null ? [] : [{
+    table, id, record: data[table].find(row => row.id === id) ?? null,
+  }]);
+}
+
+function checkEditor(active: Editor, resumed = false): boolean {
+  if (active.review) return false;
+  const current = store.editorVersion();
+  const replaced = current.generation !== active.baseline.generation;
+  if (!replaced && current.data === active.baseline.data && (!resumed || store.editorStorageMatches())) {
+    if (resumed) active.searchSuspended = false;
+    return true;
+  }
+  const dependencies = active.dependencies();
+  const expected = readDependencies(active.baseline.data, dependencies);
+  const dependencyChanged = !replaced
+    && JSON.stringify(expected) !== JSON.stringify(readDependencies(current.data, dependencies));
+  const reason = replaced ? "正式资料库已整库替换。" : dependencyChanged ? "原记录或关联对象已变化或删除。" : "正式资料库已变更。";
+  active.review = (active.searchSuspended ? "资料库在搜索期间已变更。" : "") + reason
+    + "草稿待核对，输入已保留。请下载草稿副本，并在最新资料中人工核对后重新编辑。";
+  for (const control of active.fixedChoices) control.inert = true;
+  const download = el("button", { class: "btn", type: "button" }, ["下载待核对草稿"]);
+  download.onclick = () => downloadJSON("cognitive-model-editor-draft.json", JSON.stringify({
+    kind: "editor-draft", route: active.form.dataset.draftRoute,
+    input: active.values(), originalReferences: expected,
+  }, null, 2));
+  active.form.prepend(el("aside", { class: "editor-note", "aria-live": "polite" }, [
+    el("p", {}, [active.review]), download,
+  ]));
+  return false;
+}
+
+function advanceForAddition(active: Editor, before: EditorVersion, table: "people" | "materials", id: string): boolean {
+  if (active.review || active.baseline.data !== before.data || active.baseline.generation !== before.generation) return false;
+  const verified = store.verifiedAddition(before, table, id);
+  if (!verified) return false;
+  active.baseline = verified;
+  return true;
+}
+
+// The nested operation must begin on the same baseline and return its own verified result.
+export function beginEditorPersonAddition() {
+  const active = editor;
+  if (!active || !checkEditor(active)) return;
+  const before = active.baseline;
+  const parent = entries[index].sourceResearch?.draft?.editor;
+  return (id: string) => {
+    const accepted = advanceForAddition(active, before, "people", id);
+    if (accepted && parent) advanceForAddition(parent, before, "people", id);
+    return accepted;
+  };
+}
+
+export function bindEditor(
+  form: HTMLFormElement, values: () => unknown, save: Editor["save"],
+  dependencies: Editor["dependencies"], fixedChoices: HTMLElement[] = [],
+) {
+  const initialInput = JSON.stringify(values());
+  form.dataset.draftRoute = entries[index].path;
   editor = {
-    dirty: () => JSON.stringify(values()) !== baseline,
+    form, values, dependencies, fixedChoices, baseline: store.editorVersion(),
+    dirty: () => JSON.stringify(values()) !== initialInput,
     save: async () => form.reportValidity() ? save() : undefined,
   };
   form.addEventListener("submit", event => { event.preventDefault(); void submit(); });
@@ -149,7 +218,8 @@ function guard(next: () => void, allowSearch = false) {
   }
   if (!editor?.dirty()) { next(); return; }
   confirmExit(next, () => void submit(next), allowSearch ? () => {
-    entries[index].draft = { nodes: Array.from(root.childNodes), editor: editor!, revision };
+    editor!.searchSuspended = true;
+    entries[index].draft = { nodes: Array.from(root.childNodes), editor: editor! };
     next();
   } : undefined);
 }
@@ -208,8 +278,8 @@ export function back(fallback: string) {
   guard(() => index ? traverse(-1) : open(fallback, true));
 }
 
-export function newMaterialForResearch(append: (id?: string) => void) {
-  if (!editor || busy || travel) return;
+export function newMaterialForResearch(append: (id: string) => void) {
+  if (!editor || busy || travel || !checkEditor(editor)) return;
   const child = entry("/materials/new");
   const parent = entries[index];
   // Retain this form's DOM and event closures so dynamic rows keep their identities.
@@ -218,8 +288,7 @@ export function newMaterialForResearch(append: (id?: string) => void) {
   open(child.path, false, child);
 }
 
-export function startNavigation(container: HTMLElement, draw: () => void, reportStaleDraft: () => void) {
-  staleDraft = reportStaleDraft;
+export function startNavigation(container: HTMLElement, draw: () => void) {
   root = container;
   render = draw;
   const path = () => location.hash.slice(1) || "/";

@@ -1175,6 +1175,198 @@ class Flows(unittest.TestCase):
         p.reload()
         expect(p.locator('h1')).to_have_text('保留对象')
 
+    def test_f01_replaced_library_blocks_both_suspension_paths(self):
+        for mutation in ('same-id-person', 'same-id-body', 'deleted-person', 'deleted-material'):
+            with self.subTest(mutation=mutation):
+                original = sample()
+                p = self.page(original, '/materials/m1/add-analysis')
+                p.fill('#research-title', '针对小林的研究')
+                p.fill('#research-interpretation', '原编辑输入')
+                p.locator('.material-preview summary').click()
+                click(p,'去材料库新建材料 →')
+                if mutation == 'same-id-person':
+                    p.fill('#mat-title','尚未提交的材料')
+                    p.get_by_role('navigation',name='工作空间').get_by_role('link',name='全局搜索').click()
+                    click(p,'保留草稿并搜索')
+                replacement = sample()
+                if mutation == 'same-id-person':
+                    replacement['people'][0]['name'] = '乙（同 ID）'
+                elif mutation == 'same-id-body':
+                    replacement['materials'][0]['content'] = '同 ID 的另一份原文'
+                elif mutation == 'deleted-person':
+                    replacement['people'] = []
+                    for material in replacement['materials']:
+                        material['personIds'] = []
+                else:
+                    replacement['materials'].pop(0)
+                p.get_by_role('navigation',name='工作空间').get_by_role('link',name='数据管理').click()
+                upload(p,replacement)
+                click(p,'替换并导入')
+                expect(p.locator('[role=status]')).to_contain_text('导入成功')
+                committed = raw(p)
+                self.assertEqual(json.loads(committed), replacement)
+                p.go_back()
+                if mutation == 'same-id-person':
+                    click(p,'关闭搜索')
+                    expect(p.locator('#mat-title')).to_have_value('尚未提交的材料')
+                    expect(p.get_by_text('草稿待核对',exact=False)).to_be_visible()
+                    self.assertEqual(json.loads(download(p,'下载待核对草稿'))['input']['title'],'尚未提交的材料')
+                    click(p,'取消')
+                    click(p,'放弃修改')
+                else:
+                    p.go_back()
+                expect(p.locator('#research-title')).to_have_value('针对小林的研究')
+                expect(p.locator('#research-interpretation')).to_have_value('原编辑输入')
+                expect(p.locator('#res-subject option:checked')).to_have_text('小林')
+                self.assertEqual(p.locator('.material-preview pre').text_content(), original['materials'][0]['content'])
+                expect(p.locator('.selected-chip')).to_have_text('m1×')
+                click(p,'保存研究')
+                expect(p.locator('[role=alert]')).to_contain_text('整库替换')
+                draft = json.loads(download(p,'下载待核对草稿'))
+                self.assertEqual((draft['input']['subjectPersonId'], draft['input']['materialIds']), ('p',['m1']))
+                references = {(ref['table'],ref['id']):ref['record'] for ref in draft['originalReferences']}
+                self.assertEqual(references[('people','p')], original['people'][0])
+                self.assertEqual(references[('materials','m1')], original['materials'][0])
+                self.assertEqual(raw(p), committed)
+                q = self.page(route='/research', context=p.context)
+                q.reload()
+                self.assertEqual(json.loads(raw(q)), replacement)
+                expect(q.locator('.rl-card-inner')).to_have_count(0)
+
+    def test_f01_owned_nested_additions_survive_search_and_no_early_research(self):
+        p = self.page(sample(), '/materials/m1/add-analysis')
+        p.fill('#research-title','保留原研究')
+        p.fill('#research-interpretation','研究草稿')
+        click(p,'去材料库新建材料 →')
+        for field in ('title','content','source'):
+            p.fill('#mat-'+field,'中途归档')
+        p.get_by_role('navigation',name='工作空间').get_by_role('link',name='全局搜索').click()
+        click(p,'保留草稿并搜索')
+        click(p,'关闭搜索')
+        expect(p.locator('#mat-title')).to_have_value('中途归档')
+        click(p,'＋ 新建人物')
+        p.fill('#quick-person-name','本次新增的人物')
+        click(p,'创建并选中')
+        expect(p.locator('.person-chip.active')).to_have_text('本次新增的人物')
+        click(p,'保存材料')
+        expect(p.locator('#research-title')).to_have_value('保留原研究')
+        expect(p.locator('#research-interpretation')).to_have_value('研究草稿')
+        committed = json.loads(raw(p))
+        added = committed['materials'][-1]
+        self.assertEqual(committed['analyses'], [])
+        self.assertEqual(added['personIds'], [committed['people'][-1]['id']])
+        expect(p.locator('.selected-chip')).to_have_count(2)
+        click(p,'保存研究')
+        expect(p.locator('h1')).to_have_text('保留原研究')
+        p.reload()
+        saved = json.loads(raw(p))['analyses'][0]
+        self.assertEqual((saved['subjectPersonId'],saved['subjectLabel'],saved['materialIds']), ('p','小林',['m1',added['id']]))
+
+    def test_f01_changed_material_without_replacement_blocks_original_draft(self):
+        p = self.page(sample(), '/materials/m1/add-analysis')
+        p.fill('#research-title','引用旧原文的研究')
+        position = p.evaluate('history.state.position')
+        click(p,'去材料库新建材料 →')
+        p.get_by_role('navigation',name='工作空间').get_by_role('link',name='材料库').click()
+        p.get_by_role('button',name='m1',exact=False).first.click()
+        click(p,'编辑材料')
+        p.fill('#mat-content','同 ID 改写后的原文')
+        click(p,'保存')
+        expect(p.locator('.material-original pre')).to_have_text('同 ID 改写后的原文')
+        committed = raw(p)
+        p.evaluate('position => history.go(position - history.state.position)',position)
+        expect(p.locator('#research-title')).to_have_value('引用旧原文的研究')
+        expect(p.get_by_text('原记录或关联对象已变化或删除。',exact=False)).to_be_visible()
+        click(p,'保存研究')
+        draft = json.loads(download(p,'下载待核对草稿'))
+        self.assertEqual(next(ref['record']['content'] for ref in draft['originalReferences'] if ref['table']=='materials'),
+                         sample()['materials'][0]['content'])
+        self.assertEqual(raw(p), committed)
+        self.assertEqual(json.loads(committed)['analyses'],[])
+
+    def test_f02_partial_edits_keep_complete_v7_objects_through_restore(self):
+        data = sample()
+        data['people'][0].update(name='  合成\r人\n甲\r\n末尾  ', gender='',
+                                 description='  描述\r\n混合\r段\n落  ' * 60, mbti=' 合成\r\n资料 ')
+        data['materials'][0].update(source='  来源\r甲\n乙\r\n丙  ', content='  原文\r\n混合\r行\n末尾  ',
+                                   tags=['相同','含,逗号','相同',' 保留 '], extra={'original': '\r\n'})
+        data['analyses'] = [dict(id='r', subjectPersonId='p', subjectLabel=data['people'][0]['name'],
+            title='  历史\r\n研究 ' + '题'*220, excerpt='  原话\r\n其二\r其三\n末尾  ', interpretation='',
+            materialIds=['m1'], traits=[dict(name=' 判断\r\n名称 ',description='',extra=['\r',''])],
+            evidence=[dict(function='Ti',direction='support',strength=3,reasoning='  原理由\r\n混合\r理由\n末尾  ',
+                           extension={'exact':'\r\n'}),dict(function='Ti',direction='against',strength=2,reasoning=''),
+                      dict(function='Ne',direction='against',strength=2)], **STAMP)]
+        data['modelSnapshots'] = [{'synthetic': True, 'note': '\r\n'}]
+        data['extension'] = {'kept': ''}
+        p = self.page(data, '/materials/m1/edit')
+
+        def without_times(obj):
+            result = json.loads(json.dumps(obj))
+            result['app'].pop('updatedAt')
+            for table in ('people','materials','analyses'):
+                for row in result[table]:
+                    row.pop('updatedAt')
+            return result
+
+        def verify():
+            p.reload()
+            self.assertEqual(without_times(json.loads(raw(p))), without_times(data))
+
+        expect(p.get_by_text('控件显示与原值不同。未修改时仍保留原值。').first).to_be_visible()
+        p.fill('#mat-title','仅修改材料标题')
+        click(p,'保存')
+        expect(p.locator('h1')).to_have_text('仅修改材料标题')
+        data['materials'][0]['title']='仅修改材料标题'
+        verify()
+        p.goto(self.url+'#/person/p/edit')
+        p.fill('#person-birthday','1995-01-02')
+        click(p,'保存')
+        expect(p.locator('.basic-value').filter(has_text='1995年1月2日')).to_be_visible()
+        data['people'][0]['birthday']='1995-01-02'
+        verify()
+        p.goto(self.url+'#/person/p/edit')
+        p.select_option('#person-type','public')
+        click(p,'保存')
+        expect(p).to_have_url(self.url+'#/person/p')
+        data['people'][0]['type']='public'
+        verify()
+        p.goto(self.url+'#/analysis/r/edit')
+        p.fill('#research-interpretation','仅修改观察')
+        click(p,'保存')
+        expect(p.locator('.research-body')).to_have_text('仅修改观察')
+        data['analyses'][0]['interpretation']='仅修改观察'
+        verify()
+        p.goto(self.url+'#/analysis/r/edit')
+        p.select_option('#evidence-strength-0','5')
+        click(p,'保存')
+        expect(p.locator('[role=status]')).to_contain_text('已保存')
+        data['analyses'][0]['evidence'][0]['strength']=5
+        verify()
+        p.goto(self.url+'#/analysis/r/edit')
+        p.fill('#evidence-reason-1','仅补充理由')
+        click(p,'保存')
+        expect(p.locator('.related-reasoning').filter(has_text='仅补充理由')).to_be_visible()
+        data['analyses'][0]['evidence'][1]['reasoning']='仅补充理由'
+        verify()
+        p.goto(self.url+'#/person/p/edit')
+        p.fill('#person-name','  明确改名  ')
+        p.fill('#person-mbti','')
+        click(p,'保存')
+        expect(p.locator('h1')).to_have_text('明确改名')
+        data['people'][0]['name']='明确改名'
+        del data['people'][0]['mbti']
+        data['analyses'][0]['subjectLabel']='明确改名'
+        verify()
+        p.goto(self.url+'#/data')
+        exported = download(p,'导出 JSON')
+        self.assertEqual(without_times(json.loads(exported)),without_times(data))
+        q = self.page(route='/data')
+        upload(q,exported)
+        click(q,'替换并导入')
+        expect(q.locator('[role=status]')).to_contain_text('导入成功')
+        q.reload()
+        self.assertEqual(json.loads(raw(q)),json.loads(exported))
+
     def test_workspace_layout(self):
         d = sample()
         d['materials'][0]['title'] = 'A' * 120
