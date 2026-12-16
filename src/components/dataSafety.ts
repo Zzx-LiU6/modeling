@@ -42,10 +42,18 @@ function button(label: string, action: () => void) {
   return node;
 }
 
-export function appendBackups(container: HTMLElement) {
+export function readableBackups(): string[] | undefined {
   try {
-    const keys = backupKeys();
-    if (!keys.length) return;
+    return backupKeys().filter(key => {
+      try { return localStorage.getItem(key) !== null; }
+      catch { return false; }
+    });
+  } catch { return undefined; }
+}
+
+export function appendBackups(container: HTMLElement, keys = readableBackups()) {
+  try {
+    if (!keys?.length) return;
     const list = el("details", {}, [
       el("summary", {}, [`迁移及替换前的本地原件（${keys.length}）`]),
       el("p", {}, ["原件含历史资料，与主库保存在同一浏览器。清除站点数据会一并删除。"]),

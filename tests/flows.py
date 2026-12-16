@@ -37,6 +37,9 @@ def click(p, text):
 
 
 def upload(p, value):
+    if not p.url.endswith('#/data'):
+        p.goto(p.url.split('#')[0] + '#/data')
+    expect(p.locator('h1')).to_have_text('数据管理')
     content = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     p.set_input_files('input[type=file]', dict(name='test.json', mimeType='application/json', buffer=content.encode()))
 
@@ -671,6 +674,44 @@ class Flows(unittest.TestCase):
                         'e=>{const r=e.getBoundingClientRect();return e===document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)}'))
         self.assertEqual(raw(p),original)
 
+    def test_r5_data_roundtrip_and_stats(self):
+        d = sample()
+        d['materials'][0].update(tags=['逗,号','保留','保留'], content='原文\r\n下一行', extra={'kept':True})
+        d['analyses'] = [dict(id='legacy', subjectPersonId=None, subjectLabel='旧人物', materialIds=['m1'], traits=[],
+                             evidence=[dict(function='Ti', direction='support', strength=3),
+                                       dict(function='Ti', direction='against', strength=2)], **STAMP)]
+        p = self.page(d,'/data')
+        original = raw(p)
+        p.reload()
+        expect(p.locator('.data-overview dd')).to_have_text(['1','2','1','v7','0','0'])
+        exported = download(p,'导出 JSON')
+        self.assertEqual(json.loads(exported), d)
+        q = self.page(sample(), '/data')
+        previous = raw(q)
+        upload(q,exported)
+        expect(q.locator('.modal-message')).to_contain_text('将整库替换')
+        click(q,'取消')
+        self.assertEqual(raw(q),previous)
+        upload(q,exported)
+        click(q,'替换并导入')
+        expect(q.locator('[role=status]')).to_contain_text('导入成功')
+        expect(q.locator('.data-overview dd')).to_have_text(['1','2','1','v7','1','0'])
+        q.locator('summary').click()
+        self.assertEqual(download(q,'下载原件'),previous)
+        self.assertEqual(json.loads(raw(q)),d)
+        self.assertEqual(raw(p),original)
+
+    def test_r5_data_unavailable(self):
+        for value in ('{', '{"schemaVersion":8}'):
+            p = self.page(value, '/data')
+            expect(p.locator('h1')).to_have_text('本地资料保护模式')
+            expect(p.locator('.archive-nav')).to_have_count(0)
+            self.assertEqual(download(p,'下载原件'),value)
+        q = self.page(route='/data', init="""Storage.prototype.getItem = () => { throw Error('拒绝读取') }""")
+        expect(q.locator('h1')).to_have_text('本地资料保护模式')
+        expect(q.locator('main')).to_contain_text('拒绝读取')
+        expect(q.locator('.archive-nav')).to_have_count(0)
+
     def test_workspace_layout(self):
         d = sample()
         d['materials'][0]['title'] = 'A' * 120
@@ -686,9 +727,14 @@ class Flows(unittest.TestCase):
             for title, route in [('研究工作台', '/'), ('人物档案', '/people'),
                                  ('材料库', '/materials'), ('研究库', '/research'), ('使用指南', '/how-it-works')]:
                 with self.subTest(width=width, route=route):
-                    nav.get_by_role('link', name=title, exact=True).click()
+                    if title == '使用指南' and width <= 640:
+                        nav.get_by_role('link', name='更多', exact=True).click()
+                        p.locator('main').get_by_role('link', name=title, exact=True).click()
+                    else:
+                        nav.get_by_role('link', name=title, exact=True).click()
                     expect(p).to_have_url(self.url + '#' + route)
-                    expect(nav.locator('[aria-current]')).to_have_attribute('aria-label', title)
+                    expect(nav.locator('[aria-current]').filter(visible=True)).to_have_attribute(
+                        'aria-label', '更多' if title == '使用指南' and width <= 640 else title)
                     self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), width)
                     if route == '/':
                         expect(p.locator('.archive-stats strong')).to_have_text(['1', '2', '1'])
@@ -789,6 +835,7 @@ class Flows(unittest.TestCase):
         self.assertEqual(raw(p), original)
         click(p, '备份并迁移')
         expect(p.locator('.person-card-title')).to_have_text('旧档案')
+        p.goto(self.url + '#/data')
         p.click('summary')
         self.assertEqual(download(p, '下载原件'), original)
         self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['material_migrated_o1'])
@@ -815,6 +862,7 @@ class Flows(unittest.TestCase):
         expect(p.locator('h1')).to_have_text('材料详情')
         p.goto(self.url + '#/')
         q = self.page()
+        p.goto(self.url + '#/data')
         upload(q, download(p, '导出 JSON'))
         click(q, '替换并导入')
         expect(q.locator('[role=status]')).to_contain_text('导入成功')
@@ -938,7 +986,7 @@ class Flows(unittest.TestCase):
         expect(q.locator('[role=alert]')).to_contain_text('备份空间不足')
         expect(q.locator('[role=status]')).to_be_empty()
         self.assertEqual(raw(q), original)
-        expect(q.locator('.person-card-title')).to_have_text('小林')
+        expect(q.locator('h1')).to_have_text('数据管理')
         q.evaluate("""() => {
           Storage.prototype.setItem = function(k,v) {
             if(k==='cognitive-model:data') throw new Error('备份后写入失败');
@@ -958,7 +1006,7 @@ class Flows(unittest.TestCase):
         restored = self.page()
         upload(restored, download(q, '导出 JSON'))
         click(restored, '替换并导入')
-        expect(restored.locator('.person-card-title')).to_have_text('旧档案')
+        expect(restored.locator('h1')).to_have_text('数据管理')
         self.assertEqual(json.loads(raw(restored))['analyses'][0]['materialIds'], ['material_migrated_o1'])
 
     def test_B04_detached_requires_consent(self):
@@ -1049,6 +1097,8 @@ class Flows(unittest.TestCase):
         click(p, '替换并导入')
         expect(p.locator('[role=alert]')).to_contain_text('冲突')
         self.assertEqual(raw(p), current)
+        candidate = json.loads(download(p, '导出未保存副本'))
+        self.assertEqual(candidate['people'][0]['name'], '旧档案')
         self.assertEqual(p.evaluate("Object.keys(localStorage).filter(k=>k.includes(':original:'))"), [])
 
     def test_B06_old_tags_edited(self):
@@ -1063,6 +1113,7 @@ class Flows(unittest.TestCase):
         expect(p.locator('.material-title')).to_have_text('更新后的标题')
         p.goto(self.url + '#/')
         q = self.page()
+        p.goto(self.url + '#/data')
         upload(q, download(p, '导出 JSON'))
         click(q, '替换并导入')
         expect(q.locator('[role=status]')).to_contain_text('导入成功')

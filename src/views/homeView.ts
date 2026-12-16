@@ -1,14 +1,6 @@
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
-import {
-  exportAppData,
-  downloadJSON,
-  validateAppData,
-} from "../core/importExport";
-import { parseLibraryJSON } from "../core/validation";
-import { preview, appendBackups } from "../components/dataSafety";
-import { showModal } from "../components/modal";
 import { renderLayout } from "../components/layout";
 import { renderPersonCard } from "../components/personCard";
 
@@ -54,59 +46,8 @@ export function renderHome(container: HTMLElement): void {
     section("人物档案", people.childElementCount ? people : link("新建人物", "/new"), "/people"),
     section("最近收录的材料", materials, "/materials"),
   ]);
-  const actions = el("div", { class: "home-actions" });
-  const exportBtn = el("button", { class: "btn" }, ["导出 JSON"]);
-  exportBtn.addEventListener("click", () => {
-    downloadJSON(
-      `cognitive-model-${new Date().toISOString().slice(0, 10)}.json`,
-      exportAppData(store.getData())
-    );
-  });
-  actions.appendChild(exportBtn);
-
-  const importBtn = el("button", { class: "btn" }, ["导入 JSON"]);
-  const fileInput = el("input", {
-    type: "file",
-    accept: ".json,application/json",
-    style: "display:none",
-  });
-  fileInput.addEventListener("change", async () => {
-    const file = fileInput.files?.[0];
-    if (!file) return;
-    try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-      const parsed = parseLibraryJSON(text);
-      const result = validateAppData(parsed);
-      if (result.errors.length || !result.data) {
-        store.setError("导入失败：\n" + result.errors.join("\n"));
-        return;
-      }
-      const data = result.data;
-      if (!fileInput.isConnected) return;
-      const current = store.getData();
-      showModal({
-        title: "确认导入",
-        message: [file.name, result.notice, preview(current, data)].filter(Boolean).join("\n"),
-        confirmText: "替换并导入",
-        danger: true,
-        onConfirm: () => {
-          if (fileInput.isConnected) void store.replaceAll(data, current);
-        },
-      });
-    } catch (e) {
-      store.setError("导入失败：" + (e as Error).message);
-    } finally {
-      fileInput.value = "";
-    }
-  });
-  importBtn.addEventListener("click", () => fileInput.click());
-  actions.appendChild(importBtn);
-  actions.appendChild(fileInput);
-
-  const backups = el("div", {}, [actions]);
-  appendBackups(backups);
   const right = el("div", { class: "archive-column" }, [
-    section("最近更新的研究", studies, "/research"), section("本地备份", backups),
+    section("最近更新的研究", studies, "/research"), section("数据管理", link("管理备份与恢复", "/data", "detail-link")),
   ]);
   content.append(stats, el("div", { class: "archive-columns" }, [left, right]));
   container.append(renderLayout({ title: "研究工作台", content, headerAction: {

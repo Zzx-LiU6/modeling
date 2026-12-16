@@ -20,6 +20,8 @@ export interface LayoutOptions {
 const destinations = [
   ["/", "研究工作台", "工作台", "home"], ["/people", "人物档案", "人物", "users"],
   ["/materials", "材料库", "材料", "library"], ["/research", "研究库", "研究", "research"],
+  ["/data", "数据管理", "数据", "data"],
+  ["/more", "更多", "更多", "more"],
   ["/how-it-works", "使用指南", "指南", "help"],
 ] as const;
 
@@ -31,17 +33,17 @@ function navigation() {
     functionDetail: "/people", materials: "/materials", newMaterial: "/materials", editMaterial: "/materials",
     materialDetail: "/materials", addAnalysis: "/research", researchLibrary: "/research", newResearch: "/research",
     researchDetail: "/research", editResearch: "/research", addMaterialsToResearch: "/research",
-    howItWorks: "/how-it-works", notFound: "",
+    data: "/data", more: "/more", howItWorks: "/how-it-works", notFound: "",
   }[routes.name];
   nav.append(el("a", { class: "archive-brand", href: "#/", "aria-label": "Cognitive Model 首页" }, [
     el("span", { class: "brand-mark" }, ["CM"]), el("span", {}, ["Cognitive Model"]),
   ]));
   for (const [path, title, short, icon] of destinations) {
-    const item = el("a", { href: "#" + path, class: "archive-destination", title, "aria-label": title }, [
+    const item = el("a", { href: "#" + path, class: "archive-destination nav-" + icon, title, "aria-label": title }, [
       el("span", { class: "nav-icon icon-" + icon, "aria-hidden": "true" }),
       el("span", { class: "nav-full" }, [title]), el("span", { class: "nav-short" }, [short]),
     ]);
-    if (path === active) item.setAttribute("aria-current", "location");
+    if (path === active || (path === "/more" && ["/data", "/how-it-works"].includes(active))) item.setAttribute("aria-current", "location");
     nav.append(item);
   }
   return nav;
