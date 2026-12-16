@@ -35,7 +35,7 @@ export function renderPersonDetail(
       renderLayout({
         title: "未找到",
         showBack: true,
-        backTo: "/",
+        backTo: "/people",
         content: nf,
       })
     );
@@ -118,7 +118,7 @@ export function renderPersonDetail(
       danger: true,
       onConfirm: async () => {
         if (!await store.deletePerson(personId)) return;
-        navigate("/");
+        navigate("/people");
       },
     });
   });
@@ -237,7 +237,7 @@ export function renderPersonDetail(
     renderLayout({
       title: person.name,
       showBack: true,
-      backTo: "/",
+      backTo: "/people",
       content,
     })
   );

@@ -1,5 +1,5 @@
 import { el } from "../utils/dom";
-import { navigate } from "../router";
+import { navigate, parseHash } from "../router";
 
 export interface LayoutHeaderAction {
   label: string;
@@ -15,6 +15,36 @@ export interface LayoutOptions {
   backTo?: string;
   onBack?: () => void;
   headerAction?: LayoutHeaderAction;
+}
+
+const destinations = [
+  ["/", "研究工作台", "工作台", "home"], ["/people", "人物档案", "人物", "users"],
+  ["/materials", "材料库", "材料", "library"], ["/research", "研究库", "研究", "research"],
+  ["/how-it-works", "使用指南", "指南", "help"],
+] as const;
+
+function navigation() {
+  const nav = el("nav", { class: "archive-nav", "aria-label": "工作空间" });
+  const routes = parseHash(location.hash);
+  const active = {
+    home: "/", people: "/people", personDetail: "/people", editPerson: "/people", newPerson: "/people",
+    functionDetail: "/people", materials: "/materials", newMaterial: "/materials", editMaterial: "/materials",
+    materialDetail: "/materials", addAnalysis: "/research", researchLibrary: "/research", newResearch: "/research",
+    researchDetail: "/research", editResearch: "/research", addMaterialsToResearch: "/research",
+    howItWorks: "/how-it-works", notFound: "",
+  }[routes.name];
+  nav.append(el("a", { class: "archive-brand", href: "#/", "aria-label": "Cognitive Model 首页" }, [
+    el("span", { class: "brand-mark" }, ["CM"]), el("span", {}, ["Cognitive Model"]),
+  ]));
+  for (const [path, title, short, icon] of destinations) {
+    const item = el("a", { href: "#" + path, class: "archive-destination", title, "aria-label": title }, [
+      el("span", { class: "nav-icon icon-" + icon, "aria-hidden": "true" }),
+      el("span", { class: "nav-full" }, [title]), el("span", { class: "nav-short" }, [short]),
+    ]);
+    if (path === active) item.setAttribute("aria-current", "location");
+    nav.append(item);
+  }
+  return nav;
 }
 
 export function renderLayout(options: LayoutOptions): HTMLElement {
@@ -34,12 +64,6 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
       navigate(options.backTo ?? "/");
     });
     header.appendChild(backBtn);
-  } else {
-    const brand = el("button", { class: "brand", type: "button" }, [
-      "Cognitive Model",
-    ]);
-    brand.addEventListener("click", () => navigate("/"));
-    header.appendChild(brand);
   }
 
   const titleWrap = el("div", { class: "app-title-wrap" });
@@ -55,7 +79,7 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
     const actionBtn = el(
       "button",
       {
-        class: "header-action-btn",
+        class: "btn btn-primary",
         type: "button",
         title: options.headerAction.title ?? options.headerAction.label,
       },
@@ -71,5 +95,5 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
   main.appendChild(options.content);
   root.appendChild(main);
 
-  return root;
+  return el("div", { class: "archive-shell" }, [navigation(), root]);
 }

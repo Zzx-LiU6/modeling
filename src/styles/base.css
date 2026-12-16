@@ -1,21 +1,24 @@
 :root {
-  --bg: #f5f4f0;
-  --bg-card: #ffffff;
-  --text: #2b2f36;
-  --text-muted: #6b7280;
-  --text-faint: #9ca3af;
-  --border: #e2e0da;
-  --border-strong: #cfccc4;
-  --primary: #3f6b5c;
+  --ink: #24382e;
+  --sidebar: #e9ede5;
+  --serif: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --bg: #f6f5ef;
+  --bg-card: #fffefa;
+  --text: #34443a;
+  --text-muted: #637168;
+  --text-faint: #627065;
+  --border: #dce1d7;
+  --border-strong: #c8d1c5;
+  --primary: #315b49;
   --primary-hover: #345a4d;
   --danger: #8b3a3a;
   --danger-hover: #742f2f;
-  --support: #3f6b5c;
+  --support: #315b49;
   --against: #8b5a3a;
   --balanced: #6b6b6b;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --radius: 8px;
-  --radius-sm: 4px;
+  --radius: 12px;
+  --radius-sm: 8px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }

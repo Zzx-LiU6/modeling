@@ -91,6 +91,52 @@ class Flows(unittest.TestCase):
             p.reload()
         return p
 
+    def test_workspace_layout(self):
+        d = sample()
+        d['materials'][0]['title'] = 'A' * 120
+        d['materials'][0]['tags'] = ['B' * 80]
+        d['materials'][1]['createdAt'] = '2025-03-09T08:00:00Z'
+        d['analyses'] = [dict(id='r', subjectPersonId='p', subjectLabel='小林',
+                              materialIds=['m1'], traits=[], evidence=[], **STAMP)]
+        p = self.page(d)
+        original = raw(p)
+        nav = p.get_by_role('navigation', name='工作空间')
+        for width in [320, 390, 820, 1024, 1440]:
+            p.set_viewport_size(dict(width=width, height=800))
+            for title, route in [('研究工作台', '/'), ('人物档案', '/people'),
+                                 ('材料库', '/materials'), ('研究库', '/research'), ('使用指南', '/how-it-works')]:
+                with self.subTest(width=width, route=route):
+                    nav.get_by_role('link', name=title, exact=True).click()
+                    expect(p).to_have_url(self.url + '#' + route)
+                    expect(nav.locator('[aria-current]')).to_have_attribute('aria-label', title)
+                    self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), width)
+                    if route == '/':
+                        expect(p.locator('.archive-stats strong')).to_have_text(['1', '2', '1'])
+                        expect(p.locator('.activity-list a').first).to_have_text('m2')
+                        expect(p.locator('.activity-list a').last).to_have_text('未命名研究')
+                        box = nav.bounding_box()
+                        if width <= 640:
+                            self.assertAlmostEqual(box['y'] + box['height'], 800, delta=1)
+                        else:
+                            self.assertEqual(round(box['width']), {820: 76, 1024: 215, 1440: 244}[width])
+                    if route == '/people':
+                        p.get_by_role('searchbox').fill('不存在')
+                        expect(p.get_by_text('没有匹配的人物。')).to_be_visible()
+                        p.get_by_role('searchbox').fill('')
+                        expect(p.locator('.person-card-title')).to_have_text('小林')
+            self.assertEqual(raw(p), original)
+
+    def test_workspace_empty_and_protected(self):
+        p = self.page()
+        expect(p.locator('.archive-stats strong')).to_have_text(['0', '0', '0'])
+        click(p, '＋ 新建材料')
+        expect(p).to_have_url(self.url + '#/materials/new')
+        self.assertIsNone(raw(p))
+        q = self.page('{"schemaVersion":8}', '/people')
+        expect(q.locator('h1')).to_have_text('本地资料保护模式')
+        expect(q.locator('.archive-nav')).to_have_count(0)
+        self.assertEqual(raw(q), '{"schemaVersion":8}')
+
     def test_B01_all_entries(self):
         p = self.page(sample(), '/person/p/add-analysis')
         expect(p).to_have_url(self.url + '#/person/p/new-research')

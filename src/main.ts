@@ -1,11 +1,13 @@
 import "./styles/base.css";
 import "./styles/layout.css";
 import "./styles/components.css";
+import "./styles/archive.css";
 
 import { parseHash, onRouteChange, navigate, type Route } from "./router";
 import { mountMessages, renderStartup } from "./components/dataSafety";
 import { store } from "./store";
 import { clear } from "./utils/dom";
+import { renderPeople } from "./views/peopleView";
 import { renderHome } from "./views/homeView";
 import { renderPersonForm } from "./views/personFormView";
 import { renderPersonDetail } from "./views/personDetailView";
@@ -46,6 +48,9 @@ function render(route: Route): void {
   }
 
   switch (route.name) {
+    case "people":
+      renderPeople(app!);
+      break;
     case "home":
       renderHome(app!);
       break;

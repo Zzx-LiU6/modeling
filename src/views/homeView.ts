@@ -2,11 +2,6 @@ import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
 import {
-  PERSON_TYPE_LABELS,
-  PERSON_TYPES,
-  type PersonType,
-} from "../types/enums";
-import {
   exportAppData,
   downloadJSON,
   validateAppData,
@@ -17,36 +12,49 @@ import { showModal } from "../components/modal";
 import { renderLayout } from "../components/layout";
 import { renderPersonCard } from "../components/personCard";
 
-interface HomeState {
-  query: string;
-  typeFilter: PersonType | "";
+import { formatDateTime } from "../utils/date";
+
+function link(label: string, path: string, className = "") {
+  return el("a", { href: "#" + path, class: className }, [label]);
 }
 
-const state: HomeState = {
-  query: "",
-  typeFilter: "",
-};
+function section(title: string, body: HTMLElement, path?: string) {
+  const head = el("header", { class: "section-head" }, [el("h2", {}, [title])]);
+  if (path) head.append(link("查看全部", path));
+  return el("section", { class: "archive-panel" }, [head, body]);
+}
+
+function recent(rows: { id: string; title?: string; stamp: string }[], prefix: string, limit: number, empty: string) {
+  const list = el("ul", { class: "activity-list" });
+  for (const row of rows.sort((a,b) => Date.parse(b.stamp) - Date.parse(a.stamp)).slice(0, limit)) {
+    list.append(el("li", {}, [
+      link(row.title || "未命名研究", prefix + encodeURIComponent(row.id)),
+      el("time", { datetime: row.stamp }, [formatDateTime(row.stamp)]),
+    ]));
+  }
+  return list.childElementCount ? list : el("p", { class: "archive-empty" }, [empty]);
+}
 
 export function renderHome(container: HTMLElement): void {
   clear(container);
-
-  const content = el("div", { class: "view-home" });
-
-  /* ------- 顶部操作 ------- */
+  const data = store.getData();
+  const content = el("div", { class: "workspace-home" });
+  const stats = el("div", { class: "archive-stats" });
+  for (const [label, path, count] of [
+    ["人物档案", "/people", data.people.length], ["原始材料", "/materials", data.materials.length],
+    ["研究记录", "/research", data.analyses.length],
+  ] as const) {
+    stats.append(el("a", { href: "#" + path }, [el("span", {}, [label]), el("strong", {}, [String(count)])]));
+  }
+  const people = el("ul", { class: "person-list" });
+  for (const p of store.getPeople().slice(0,4)) people.append(renderPersonCard(p));
+  const materials = recent(data.materials.map(m => ({ ...m, stamp: m.createdAt })), "/materials/", 2, "还没有原始材料。");
+  const studies = recent(data.analyses.map(a => ({ ...a, stamp: a.updatedAt })), "/analysis/", 3, "还没有研究记录。");
+  const left = el("div", { class: "archive-column" }, [
+    section("人物档案", people.childElementCount ? people : link("新建人物", "/new"), "/people"),
+    section("最近收录的材料", materials, "/materials"),
+  ]);
   const actions = el("div", { class: "home-actions" });
-
-  const newPersonBtn = el("button", { class: "btn btn-primary" }, ["新建人物"]);
-  newPersonBtn.addEventListener("click", () => navigate("/new"));
-  actions.appendChild(newPersonBtn);
-
-  const materialsBtn = el("button", { class: "btn" }, ["材料库"]);
-  materialsBtn.addEventListener("click", () => navigate("/materials"));
-  actions.appendChild(materialsBtn);
-
-  const researchBtn = el("button", { class: "btn" }, ["研究"]);
-  researchBtn.addEventListener("click", () => navigate("/research"));
-  actions.appendChild(researchBtn);
-
   const exportBtn = el("button", { class: "btn" }, ["导出 JSON"]);
   exportBtn.addEventListener("click", () => {
     downloadJSON(
@@ -95,96 +103,13 @@ export function renderHome(container: HTMLElement): void {
   actions.appendChild(importBtn);
   actions.appendChild(fileInput);
 
-  content.appendChild(actions);
-  appendBackups(content);
-
-  /* ------- 搜索 + 类型筛选 ------- */
-  const listWrap = el("div", { class: "home-people-list-wrap" });
-  const people = store.getPeople();
-
-  if (people.length > 0) {
-    const searchRow = el("div", { class: "home-search-row" });
-    const searchInput = el("input", {
-      type: "search",
-      class: "search-input",
-      placeholder: "搜索人物…",
-    }) as HTMLInputElement;
-    searchInput.value = state.query;
-    searchInput.addEventListener("input", () => {
-      state.query = searchInput.value;
-      refresh();
-    });
-    searchRow.appendChild(searchInput);
-
-    const typeSelect = el("select", {
-      class: "filter-select",
-    }) as HTMLSelectElement;
-    typeSelect.appendChild(el("option", { value: "" }, ["全部类型"]));
-    for (const t of PERSON_TYPES) {
-      const opt = el("option", { value: t }, [PERSON_TYPE_LABELS[t]]);
-      if (state.typeFilter === t) opt.selected = true;
-      typeSelect.appendChild(opt);
-    }
-    typeSelect.addEventListener("change", () => {
-      state.typeFilter = typeSelect.value as PersonType | "";
-      refresh();
-    });
-    searchRow.appendChild(typeSelect);
-
-    content.appendChild(searchRow);
-  }
-
-  content.appendChild(listWrap);
-
-  function refresh(): void {
-    clear(listWrap);
-    const all = store.getPeople();
-    const q = state.query.trim().toLowerCase();
-    const filtered = all.filter((p) => {
-      if (state.typeFilter && p.type !== state.typeFilter) return false;
-      if (q) {
-        const haystack = [p.name, p.description ?? ""]
-          .join("\n")
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
-
-    if (all.length === 0) {
-      listWrap.appendChild(
-        el("div", { class: "empty-state" }, [
-          "还没有人物档案。点击「新建人物」开始记录。",
-        ])
-      );
-      return;
-    }
-
-    if (filtered.length === 0) {
-      listWrap.appendChild(
-        el("div", { class: "empty-soft" }, ["没有匹配的人物。"])
-      );
-      return;
-    }
-
-    const ul = el("ul", { class: "person-list" });
-    for (const person of filtered) ul.appendChild(renderPersonCard(person));
-    listWrap.appendChild(ul);
-  }
-
-  refresh();
-
-  container.appendChild(
-    renderLayout({
-      title: "Cognitive Model",
-      subtitle:
-        "观察一个人，保存发生过的事情，慢慢形成你自己的理解。",
-      headerAction: {
-        label: "?",
-        title: "How it works",
-        onClick: () => navigate("/how-it-works"),
-      },
-      content,
-    })
-  );
+  const backups = el("div", {}, [actions]);
+  appendBackups(backups);
+  const right = el("div", { class: "archive-column" }, [
+    section("最近更新的研究", studies, "/research"), section("本地备份", backups),
+  ]);
+  content.append(stats, el("div", { class: "archive-columns" }, [left, right]));
+  container.append(renderLayout({ title: "研究工作台", content, headerAction: {
+    label: "＋ 新建材料", title: "新建材料", onClick: () => navigate("/materials/new"),
+  }}));
 }

@@ -1,4 +1,5 @@
 export type Route =
+  | { name: "people" }
   | { name: "home" }
   | { name: "howItWorks" }
   | { name: "newPerson" }
@@ -31,6 +32,7 @@ function parsePath(hash: string): Route {
   const pathPart = raw.split("?")[0];
   const parts = pathPart.split("/").filter(Boolean);
 
+  if (parts.length === 1 && parts[0] === "people") return { name: "people" };
   if (parts.length === 0) return { name: "home" };
   if (parts[0] === "new") return { name: "newPerson" };
   if (parts[0] === "how-it-works") return { name: "howItWorks" };

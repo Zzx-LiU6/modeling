@@ -56,7 +56,7 @@ export function renderPersonCard(person: Person): HTMLElement {
   if (evidenceCount > 0) metaParts.push(`八维证据 ${evidenceCount} 条`);
   metaParts.push(`更新于 ${formatDateTime(person.updatedAt)}`);
 
-  mainBtn.appendChild(el("div", { class: "person-card-meta" }, metaParts));
+  mainBtn.appendChild(el("div", { class: "person-card-meta" }, metaParts.map(part => el("span", {}, [part]))));
 
   if (person.description) {
     mainBtn.appendChild(

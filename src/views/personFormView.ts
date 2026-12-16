@@ -27,7 +27,7 @@ export function renderPersonForm(
       renderLayout({
         title: "未找到",
         showBack: true,
-        backTo: "/",
+        backTo: "/people",
         content: nf,
       })
     );
@@ -123,7 +123,7 @@ export function renderPersonForm(
   const cancel = el("button", { type: "button", class: "btn" }, ["取消"]);
   cancel.addEventListener("click", () => {
     if (editing) navigate(`/person/${encodeURIComponent(editing.id)}`);
-    else navigate("/");
+    else navigate("/people");
   });
   buttons.appendChild(submit);
   buttons.appendChild(cancel);
@@ -160,7 +160,7 @@ export function renderPersonForm(
     renderLayout({
       title: editing ? "编辑人物" : "新建人物",
       showBack: true,
-      backTo: editing ? `/person/${encodeURIComponent(editing.id)}` : "/",
+      backTo: editing ? `/person/${encodeURIComponent(editing.id)}` : "/people",
       content,
     })
   );
