@@ -57,6 +57,10 @@ export interface UpdateAnalysisInput {
   evidence: Evidence[];
 }
 
+function byMaterialDate(a: Material, b: Material): number {
+  return (b.date || b.createdAt).localeCompare(a.date || a.createdAt);
+}
+
 export class Store {
   private data: AppData;
   private base: LoadResult = loadData();
@@ -231,11 +235,7 @@ export class Store {
   /* ---------------- Materials ---------------- */
 
   getMaterials(): Material[] {
-    return [...this.data.materials].sort((a, b) => {
-      const da = a.date || a.createdAt;
-      const db = b.date || b.createdAt;
-      return db.localeCompare(da);
-    });
+    return [...this.data.materials].sort(byMaterialDate);
   }
 
   getMaterial(id: string): Material | undefined {
@@ -243,7 +243,7 @@ export class Store {
   }
 
   getMaterialsForPerson(personId: string): Material[] {
-    return this.getMaterials().filter((m) => m.personIds.includes(personId));
+    return this.data.materials.filter(m => m.personIds.includes(personId)).sort(byMaterialDate);
   }
 
   getPersonsForMaterial(materialId: string): Person[] {

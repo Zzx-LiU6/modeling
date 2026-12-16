@@ -11,8 +11,7 @@ type Field = readonly [label: string, value: string | undefined];
 interface Hit { title: string; path: string; field: string; matched: RegExpExecArray; value: string }
 const PAGE_SIZE = 8;
 
-function findHits(pattern: RegExp): Record<Group, Hit[]> {
-  const data = store.getData();
+function findHits(data: ReturnType<typeof store.getData>, pattern: RegExp): Record<Group, Hit[]> {
   const names = new Map(data.people.map(person => [person.id, person.name]));
   const results: Record<Group, Hit[]> = { 人物: [], 材料: [], 研究: [] };
   function add(group: Group, title: string, path: string, fields: Field[]) {
@@ -66,6 +65,7 @@ export function renderSearch(container: HTMLElement) {
   const clear = el("button", { type: "button", class: "btn" }, ["清空关键词"]);
   const results = el("div", { class: "detail-stack search-results" });
   const status = el("p", { class: "archive-empty", "aria-live": "polite" });
+  let lastSearch: { data: ReturnType<typeof store.getData>; keyword: string; matches: Record<Group, Hit[]> } | undefined;
   function reset() {
     state.pages = { 人物: 0, 材料: 0, 研究: 0 };
     state.last = "";
@@ -82,8 +82,17 @@ export function renderSearch(container: HTMLElement) {
     results.replaceChildren();
     const keyword = state.query.trim();
     clear.disabled = !state.query;
-    if (!keyword) { status.textContent = "输入关键词，搜索已保存的人物、材料及研究。"; return; }
-    const matches = findHits(new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"));
+    if (!keyword) {
+      lastSearch = undefined;
+      status.textContent = "输入关键词，搜索已保存的人物、材料及研究。";
+      return;
+    }
+    const data = store.getData();
+    if (lastSearch?.data !== data || lastSearch.keyword !== keyword) {
+      const pattern = new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+      lastSearch = { data, keyword, matches: findHits(data, pattern) };
+    }
+    const { matches } = lastSearch;
     const visible = groups.filter(group => !state.type || group === state.type);
     const total = visible.reduce((n, group) => n + matches[group].length, 0);
     status.textContent = total ? `共 ${total} 条结果` : "没有匹配结果。";

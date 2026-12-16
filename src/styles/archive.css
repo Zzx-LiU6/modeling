@@ -412,3 +412,12 @@ dialog .data-messages { position: static; max-height: none; overflow: visible; m
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.workspace-header .app-title-wrap { flex: 1 1 max-content; }
+.workspace-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.guide { max-width: 76ch; }
+.guide-steps { padding-inline-start: 1.6em; margin: 0; }
+.guide-steps li { padding-block: 10px; border-bottom: 1px solid var(--border); }
+.guide-steps li:last-child { padding-bottom: 0; border-bottom: 0; }
+.guide-steps h3 { margin: 0 0 4px; color: var(--ink); }
+.guide-steps p { margin: 0; }

@@ -10,21 +10,30 @@ export function counts(data: AppData): string {
   return `人物 ${data.people.length}，材料 ${data.materials.length}，研究 ${data.analyses.length}，参与关联 ${peopleLinks}，引用 ${citations}，快照 ${data.modelSnapshots.length}`;
 }
 
-// Compare JSON values independently of property order. Array order is significant.
-function comparable(row: object): string {
-  return JSON.stringify(row, (_, value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
-  });
+// These values come from the committed library and validated JSON. Object key
+// order is irrelevant, array order matters, and undefined object fields are omitted.
+function equalJSON(before: unknown, after: unknown): boolean {
+  if (before === after) return true;
+  if (!before || !after || typeof before !== "object" || typeof after !== "object") return false;
+  if (Array.isArray(before) || Array.isArray(after)) {
+    return Array.isArray(before) && Array.isArray(after) && before.length === after.length
+      && before.every((value, i) => equalJSON(value, after[i]));
+  }
+  const first = before as Record<string, unknown>;
+  const second = after as Record<string, unknown>;
+  const keys = Object.keys(first).filter(key => first[key] !== undefined);
+  return keys.length === Object.keys(second).filter(key => second[key] !== undefined).length
+    && keys.every(key => Object.prototype.hasOwnProperty.call(second, key) && equalJSON(first[key], second[key]));
 }
 
 export function preview(current: AppData, incoming: AppData): string {
   const changes = (["people", "materials", "analyses"] as const).map((table, index) => {
-    const old = new Map(current[table].map(row => [row.id, comparable(row)]));
+    const old = new Map(current[table].map(row => [row.id, row] as const));
     let added = 0, changed = 0;
     for (const row of incoming[table]) {
-      if (!old.has(row.id)) added++;
-      else if (old.get(row.id) !== comparable(row)) changed++;
+      const previous = old.get(row.id);
+      if (!previous) added++;
+      else if (!equalJSON(previous, row)) changed++;
       old.delete(row.id);
     }
     return ["人物", "材料", "研究"][index] + `：新增 ${added}，变化 ${changed}，移除 ${old.size}`;

@@ -329,3 +329,31 @@ test('R3 reads and exports legacy evidence multiplicity, but rejects newly dupli
   await assert.rejects(() => s.updateAnalysis(study.id, { ...study, evidence: added }), /最多/);
   assert.equal(entries.get(key), committed);
 });
+
+test('R3 release preview distinguishes ordered JSON arrays and added nested values', async () => {
+  const { preview } = await server.ssrLoadModule('/src/components/dataSafety.ts');
+  const before = fixture();
+  const after = fixture();
+  before.materials[0].extra = { list: [0, false, null], optional: undefined };
+  after.materials[0].extra = { list: [0, false, null] };
+  assert.match(preview(before, after), /材料：新增 0，变化 0，移除 0/);
+  after.materials[0].extra.list.reverse();
+  assert.match(preview(before, after), /材料：新增 0，变化 1，移除 0/);
+  after.materials[0].extra.list.reverse();
+  after.materials[0].extra.nested = null;
+  assert.match(preview(before, after), /材料：新增 0，变化 1，移除 0/);
+});
+
+test('R3 release person material query preserves shared links and date order', () => {
+  const data = fixture();
+  data.people.push({ ...person, id: 'other', name: '合成对象' });
+  data.materials.push(
+    { ...material, id: 'recent', date: '2025-03-08', personIds: ['p', 'other'] },
+    { ...material, id: 'independent', date: '2026-03-08', personIds: ['other'] },
+    { ...material, id: 'same-day', date: '2025-01-02' },
+  );
+  entries.set(key, JSON.stringify(data));
+  const store = new Store();
+  assert.deepEqual(store.getMaterialsForPerson('p').map(m => m.id), ['recent', 'm', 'same-day']);
+  assert.deepEqual(store.getMaterialsForPerson('other').map(m => m.id), ['independent', 'recent']);
+});

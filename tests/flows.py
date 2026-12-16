@@ -1085,6 +1085,96 @@ class Flows(unittest.TestCase):
             }""")
             self.assertGreaterEqual(contrast, 4.5, selector)
 
+    def test_r7_audit_invalid_v7_and_malformed_routes(self):
+        data = sample()
+        data['analyses'] = [dict(id='r', subjectPersonId='p', subjectLabel='小林',
+                                 materialIds=['m1'], traits=[], evidence=[], **STAMP)]
+        p = self.page(data, '/data')
+        original = raw(p)
+        variants = [
+            (lambda d: d['analyses'][0].update(materialIds=['m1','m1','m2','m2']), '重复'),
+            (lambda d: d['analyses'][0].update(subjectLabel='另一个人'), '名称不一致'),
+            (lambda d: d['materials'][0].update(date='2025-02-31'), '日期无效'),
+        ]
+        for mutate, error in variants:
+            candidate = json.loads(original)
+            mutate(candidate)
+            upload(p, candidate)
+            expect(p.locator('[role=alert]')).to_contain_text(error)
+            expect(p.get_by_role('dialog')).to_have_count(0)
+            self.assertEqual(raw(p), original)
+        for route, metadata, texts in [
+            ('people', '.person-card-meta', ['朋友','材料 2 份','研究 1 条']),
+            ('research', '.rl-card-meta', ['研究谁 · 小林','1 份材料']),
+        ]:
+            p.goto(self.url+'#/'+route)
+            row = p.locator(metadata).first
+            expect(row.locator(f':scope > span:nth-child(-n+{len(texts)})')).to_have_text(texts)
+            self.assertEqual(row.evaluate('e=>getComputedStyle(e).display'), 'flex')
+        for route in ['materials/%', 'person/%/edit', 'person/p/function/%', 'analysis/%/edit']:
+            p.goto(self.url+'#/'+route)
+            expect(p.get_by_role('heading', name='研究工作台')).to_be_visible()
+            self.assertEqual(raw(p), original)
+
+    def test_r7_visual_changes_and_calendar_birthday(self):
+        for timezone in ['Asia/Shanghai','America/Los_Angeles']:
+            with self.subTest(timezone=timezone), self.browser.new_context(
+                timezone_id=timezone, viewport={'width': 390, 'height': 820}, has_touch=True
+            ) as context:
+                data = sample()
+                data['people'][0]['birthday'] = '1996-03-08'
+                p = self.page(data, context=context)
+                actions = p.locator('.workspace-header-actions')
+                add = actions.get_by_role('button', name='＋ 新建材料')
+                search = actions.get_by_role('link', name='全局搜索')
+                self.assertEqual(add.bounding_box()['y'], search.bounding_box()['y'])
+                p.set_viewport_size(dict(width=320,height=820))
+                self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), 320)
+                p.goto(self.url+'#/how-it-works')
+                expect(p.get_by_role('heading', name='使用指南')).to_be_visible()
+                expect(p.get_by_role('heading', name='可选的理论视角')).to_be_visible()
+                expect(p.get_by_text('Jungian cognitive functions')).to_be_visible()
+                p.goto(self.url+'#/person/p/edit')
+                field = p.get_by_label('生日', exact=True)
+                expect(field).to_have_value('1996-03-08')
+                expect(field).to_have_accessible_description('1996年3月8日')
+                field.fill('1997-11-02')
+                expect(field).to_have_accessible_description('1997年11月2日')
+                click(p,'保存')
+                expect(p.locator('.basic-value').filter(has_text='1997年11月2日')).to_be_visible()
+                self.assertEqual(json.loads(raw(p))['people'][0]['birthday'],'1997-11-02')
+
+    def test_r7_deletions_keep_remaining_links_consistent(self):
+        data = sample()
+        data['people'].append(dict(data['people'][0], id='p2', name='保留对象'))
+        data['materials'][0]['personIds'] = ['p', 'p2']
+        data['analyses'] = [
+            dict(id='r1', title='需保留的历史研究', subjectPersonId='p', subjectLabel='小林',
+                 materialIds=['m1','m2'], traits=[], evidence=[], **STAMP),
+            dict(id='r2', title='待删除研究', subjectPersonId='p2', subjectLabel='保留对象',
+                 materialIds=['m2'], traits=[], evidence=[], **STAMP),
+        ]
+        p = self.page(data, '/person/p')
+        p.locator('.record-actions summary').click()
+        click(p,'删除人物')
+        click(p,'删除')
+        expect(p).to_have_url(self.url+'#/people')
+        p.goto(self.url+'#/materials/m1')
+        click(p,'删除材料')
+        click(p,'删除')
+        expect(p).to_have_url(self.url+'#/materials')
+        p.goto(self.url+'#/analysis/r2')
+        click(p,'删除研究')
+        click(p,'删除')
+        expect(p).to_have_url(self.url+'#/person/p2')
+        saved = json.loads(raw(p))
+        self.assertEqual([x['id'] for x in saved['people']], ['p2'])
+        self.assertEqual([(x['id'], x['personIds']) for x in saved['materials']], [('m2',[])])
+        self.assertEqual([(x['id'],x['subjectPersonId'],x['subjectLabel'],x['materialIds'])
+                          for x in saved['analyses']], [('r1',None,'小林',['m2'])])
+        p.reload()
+        expect(p.locator('h1')).to_have_text('保留对象')
+
     def test_workspace_layout(self):
         d = sample()
         d['materials'][0]['title'] = 'A' * 120

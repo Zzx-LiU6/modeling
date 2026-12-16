@@ -56,7 +56,10 @@ function navigation() {
 export function renderLayout(options: LayoutOptions): HTMLElement {
   const root = el("div", { class: "layout" });
 
-  const header = el("header", { class: "app-header" });
+  const route = parseHash(location.hash).name;
+  const home = route === "home";
+  const header = el("header", { class: home ? "app-header workspace-header" : "app-header" });
+  const actions = home ? el("div", { class: "workspace-header-actions" }) : header;
   const utility = el("div", { class: "page-utility" });
   const showBack = options.showBack || (options.contextualBack && hasContextualBack());
   if (showBack) {
@@ -89,14 +92,14 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
       [options.headerAction.label]
     );
     actionBtn.addEventListener("click", options.headerAction.onClick);
-    header.appendChild(actionBtn);
+    actions.append(actionBtn);
   }
 
-  const route = parseHash(location.hash).name;
   if (!["search", "more"].includes(route)) {
-    (showBack ? utility : header).append(el("a", { class: "btn mobile-search", href: "#/search", "aria-label": "全局搜索" },
+    (showBack ? utility : actions).append(el("a", { class: "btn mobile-search", href: "#/search", "aria-label": "全局搜索" },
       [el("span", { class: "nav-icon icon-search", "aria-hidden": "true" })]));
   }
+  if (home) header.append(actions);
   if (showBack) root.append(utility);
   root.append(header);
 

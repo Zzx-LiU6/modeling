@@ -1,5 +1,6 @@
 import { store } from "../store";
 import { bindEditor } from "../navigation";
+import { formatCalendarDate } from "../utils/date";
 import { el, clear } from "../utils/dom";
 import type { PersonType } from "../types/enums";
 import { renderLayout } from "../components/layout";
@@ -19,9 +20,20 @@ export function renderPersonForm(container: HTMLElement, options: PersonFormOpti
   }
   const backTo = editing ? `/person/${encodeURIComponent(editing.id)}` : "/people";
   const { name, type, fields } = personIdentity("person", editing);
-  const birthday = el("input", { id: "person-birthday", type: "date" });
+  const birthday = el("input", { id: "person-birthday", type: "date", "aria-describedby": "person-birthday-hint" });
   birthday.value = editing?.birthday ?? "";
   const initialBirthday = birthday.value;
+  const birthdayField = labeled("生日", birthday);
+  const birthdayHint = el("p", { class: "hint", id: "person-birthday-hint" });
+  birthdayField.append(birthdayHint);
+  const birthdayFeedback = () => {
+    birthdayHint.textContent = birthday.value ? formatCalendarDate(birthday.value) : "选填，请选择年、月、日。";
+  };
+  birthday.addEventListener("input", birthdayFeedback);
+  birthdayFeedback();
+  if (!initialBirthday && editing?.birthday) {
+    birthdayHint.textContent = `原记录：${editing.birthday}。可选择明确的年、月、日更新。`;
+  }
   const mbti = el("input", { id: "person-mbti", maxlength: "8" });
   mbti.value = editing?.mbti ?? "";
   const existingGender = editing?.gender ?? "";
@@ -34,7 +46,7 @@ export function renderPersonForm(container: HTMLElement, options: PersonFormOpti
   const errors = feedback("person-error");
   const content = el("form", { class: "form archive-editor" }, [
     editorSection("档案资料",
-      el("div", { class: "editor-field-grid" }, [...fields, labeled("生日", birthday),
+      el("div", { class: "editor-field-grid" }, [...fields, birthdayField,
         labeled("MBTI（档案记录）", mbti), labeled("性别", gender)]),
       labeled("简短描述", description)),
     errors.node, editorActions(editing ? "保存" : "创建", backTo),
