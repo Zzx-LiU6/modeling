@@ -1,313 +1,176 @@
 import { store } from "../store";
-import { back, bindEditor } from "../navigation";
+import { bindEditor } from "../navigation";
 import { el, clear } from "../utils/dom";
 import { todayISO } from "../utils/date";
+import { byName } from "../utils/librarySort";
 import { renderLayout } from "../components/layout";
 import { showPersonQuickCreate } from "../components/modal";
+import { editorActions, editorSection, feedback, labeled } from "../components/editorFields";
+import { PERSON_TYPE_LABELS } from "../types/enums";
 
-export interface MaterialFormOptions {
-  editMaterialId?: string;
-}
+export interface MaterialFormOptions { editMaterialId?: string }
 
-export function renderMaterialForm(
-  container: HTMLElement,
-  options: MaterialFormOptions = {}
-): void {
+export function renderMaterialForm(container: HTMLElement, options: MaterialFormOptions = {}): void {
   clear(container);
-
-  const editing = options.editMaterialId
-    ? store.getMaterial(options.editMaterialId)
-    : undefined;
+  const editing = options.editMaterialId ? store.getMaterial(options.editMaterialId) : undefined;
   if (options.editMaterialId && !editing) {
-    const nf = el("div", { class: "empty-state" }, ["未找到该材料。"]);
-    container.appendChild(
-      renderLayout({
-        title: "未找到",
-        showBack: true,
-        backTo: "/materials",
-        content: nf,
-      })
-    );
+    container.append(renderLayout({
+      title: "未找到", showBack: true, backTo: "/materials",
+      content: el("p", { class: "empty-state" }, ["未找到该材料。"]),
+    }));
     return;
   }
-
-  const content = el("div", { class: "view-material-form" });
-  const form = el("form", { class: "form" });
-
-  if (!editing) {
-    form.appendChild(
-      el("p", { class: "hint" }, [
-        "保存原始材料。不需要立刻研究，也不必先写总结。",
-      ])
-    );
-  }
-
-  /* 日期 */
-  const dateGroup = el("div", { class: "form-group" });
-  dateGroup.appendChild(el("label", { for: "mat-date" }, ["日期 *"]));
-  const dateInput = el("input", {
-    id: "mat-date",
-    type: "date",
-    value: editing?.date ?? todayISO(),
-  });
-  dateGroup.appendChild(dateInput);
-  form.appendChild(dateGroup);
-
-  /* 来源 */
-  const sourceGroup = el("div", { class: "form-group" });
-  sourceGroup.appendChild(el("label", { for: "mat-source" }, ["来源 *"]));
-  const sourceInput = el("input", {
-    id: "mat-source",
-    type: "text",
-    maxlength: "80",
-    placeholder: "例如：Bubble 对话 / 签售问答 / 采访",
-  });
-  sourceInput.value = editing?.source ?? "";
-  sourceGroup.appendChild(sourceInput);
-
-  const allSources = store.getAllSources();
-  if (allSources.length > 0) {
-    const sourceHints = el("div", { class: "source-hints" });
-    sourceHints.appendChild(
-      el("span", { class: "source-hints-label" }, ["之前用过："])
-    );
-    for (const s of allSources.slice(0, 12)) {
-      const chip = el("button", { type: "button", class: "source-chip" }, [s]);
-      chip.addEventListener("click", () => {
-        sourceInput.value = s;
-      });
-      sourceHints.appendChild(chip);
-    }
-    sourceGroup.appendChild(sourceHints);
-  }
-  form.appendChild(sourceGroup);
-
-  /* 标题 */
-  const titleGroup = el("div", { class: "form-group" });
-  titleGroup.appendChild(el("label", { for: "mat-title" }, ["标题 *"]));
-  const titleInput = el("input", {
-    id: "mat-title",
-    type: "text",
-    maxlength: "120",
-    placeholder: "一句话识别这份材料",
-  });
-  titleInput.value = editing?.title ?? "";
-  titleGroup.appendChild(titleInput);
-  form.appendChild(titleGroup);
-
-  /* 标签 */
-  const tagGroup = el("div", { class: "form-group" });
-  tagGroup.appendChild(el("label", { for: "mat-tags" }, ["标签"]));
-  const tagInput = el("input", {
-    id: "mat-tags",
-    type: "text",
-    placeholder: "用逗号分隔，例如：音乐, 吉他, 粉丝",
-  });
-  // Some imported tags cannot round-trip through a comma-separated input.
-  // Keep those lists intact and let the user explicitly remove individual tags.
-  const tags = editing?.tags ?? [];
-  const separate = (s: string) => /[,\r\n]/.test(s) || s !== s.trim();
-  const retained = tags.some(separate) || new Set(tags).size !== tags.length ? [...tags] : [];
-  const retainedList = el("div", { class: "source-hints" });
-  function renderRetained() {
-    clear(retainedList);
-    retainedList.hidden = !retained.length;
-    retained.forEach((tag, i) => {
-      const remove = el("button", { type: "button", class: "source-chip", "aria-label": "移除标签 " + tag }, [tag + " ×"]);
-      remove.addEventListener("click", () => {
-        retained.splice(i, 1);
-        renderRetained();
-      });
-      retainedList.appendChild(remove);
-    });
-  }
-  renderRetained();
-  tagInput.value = retained.length ? "" : tags.join(", ");
-  tagGroup.append(retainedList, tagInput);
-
-  const allTags = store.getAllTags();
-  if (allTags.length > 0) {
-    const tagHints = el("div", { class: "source-hints" });
-    tagHints.appendChild(
-      el("span", { class: "source-hints-label" }, ["已有标签："])
-    );
-    for (const t of allTags.slice(0, 20)) {
-      const chip = el("button", { type: "button", class: "source-chip" }, [t]);
-      chip.addEventListener("click", () => {
-        if (retained.includes(t)) return;
-        if (separate(t)) {
-          retained.push(t);
-          renderRetained();
-          return;
-        }
-        const current = tagInput.value
-          .split(",")
-          .map((x) => x.trim())
-          .filter(Boolean);
-        if (!current.includes(t)) current.push(t);
-        tagInput.value = current.join(", ");
-      });
-      tagHints.appendChild(chip);
-    }
-    tagGroup.appendChild(tagHints);
-  }
-  form.appendChild(tagGroup);
-
-  /* 相关人物 */
-  const selectedPersonIds = new Set<string>(editing?.personIds ?? []);
-
-  const personGroup = el("div", { class: "form-group" });
-  personGroup.appendChild(el("label", {}, ["相关人物"]));
-  personGroup.appendChild(
-    el("p", { class: "hint" }, [
-      "这份原始材料中涉及哪些人物？可以多选，也可以留空。",
-    ])
-  );
-
-  const personChipsWrap = el("div", { class: "person-chips" });
-
-  function renderPersonChips(): void {
-    clear(personChipsWrap);
-    const people = store.getPeople();
-
-    if (people.length === 0) {
-      personChipsWrap.appendChild(
-        el("p", { class: "hint" }, [
-          "还没有任何人物档案。可以点下方「＋ 新建人物」快速创建。",
-        ])
-      );
-      return;
-    }
-
-    for (const p of people) {
-      const selected = selectedPersonIds.has(p.id);
-      const chip = el(
-        "button",
-        {
-          type: "button",
-          class: `person-chip ${selected ? "active" : ""}`,
-        },
-        [p.name]
-      );
-      chip.addEventListener("click", () => {
-        if (selectedPersonIds.has(p.id)) selectedPersonIds.delete(p.id);
-        else selectedPersonIds.add(p.id);
-        renderPersonChips();
-      });
-      personChipsWrap.appendChild(chip);
-    }
-  }
-  renderPersonChips();
-  personGroup.appendChild(personChipsWrap);
-
-  /* 内联快速新建人物 */
-  const quickCreateBtn = el(
-    "button",
-    { type: "button", class: "btn-link person-chips-new" },
-    ["＋ 新建人物"]
-  );
-  quickCreateBtn.addEventListener("click", () => {
-    showPersonQuickCreate(async ({ name, type }) => {
-      const person = await store.addPerson({ name, type }, true);
-      if (!person) return false;
-      selectedPersonIds.add(person.id);
-      renderPersonChips();
-      return true;
-    });
-  });
-  personGroup.appendChild(quickCreateBtn);
-
-  form.appendChild(personGroup);
-
-  /* 内容 */
-  const contentGroup = el("div", { class: "form-group" });
-  contentGroup.appendChild(
-    el("label", { for: "mat-content" }, ["原始材料 *"])
-  );
-  const contentInput = el("textarea", {
-    id: "mat-content",
-    rows: "14",
-    placeholder: "直接粘贴完整原文，不要求先总结。",
-  });
-  contentInput.value = editing?.content ?? "";
-  const initialContent = contentInput.value;
-  contentGroup.appendChild(contentInput);
-  form.appendChild(contentGroup);
-
-  /* 错误 */
-  const errorBox = el("div", {
-    class: "form-error",
-    style: "display:none",
-  });
-  form.appendChild(errorBox);
-
-  /* 操作 */
-  const buttons = el("div", { class: "form-actions" });
-  const submit = el("button", { type: "submit", class: "btn btn-primary" }, [
-    editing ? "保存" : "保存材料",
+  const backTo = editing ? `/materials/${encodeURIComponent(editing.id)}` : "/materials";
+  const title = el("input", { id: "mat-title", maxlength: "120", "aria-required": "true" });
+  title.value = editing?.title ?? "";
+  const content = el("textarea", { id: "mat-content", rows: "14", "aria-required": "true" });
+  content.value = editing?.content ?? "";
+  const initialContent = content.value;
+  const source = el("input", { id: "mat-source", maxlength: "80", "aria-required": String(editing?.source !== ""),
+    list: "material-source-history" });
+  source.value = editing?.source ?? "";
+  const sources = el("datalist", { id: "material-source-history" }, store.getAllSources().map(s => el("option", { value: s })));
+  const date = el("input", { id: "mat-date", type: "date", "aria-required": "true" });
+  date.value = editing?.date ?? todayISO();
+  const people = personPicker(editing?.personIds ?? []);
+  const tags = tagEditor(editing?.tags ?? []);
+  const errors = feedback("material-error");
+  const metadata = editorSection("归档信息",
+    labeled("发生日期（必填）", date), labeled(editing?.source === "" ? "来源" : "来源（必填）", source), sources, tags.node);
+  const form = el("form", { class: "form archive-editor material-editor" }, [
+    el("div", { class: "editor-columns" }, [
+      el("div", { class: "editor-stack" }, [
+        editorSection("原始记录", labeled("标题（必填）", title), labeled("原始材料（必填）", content)),
+        editorSection("相关人物", people.node),
+      ]),
+      metadata,
+    ]),
+    errors.node, editorActions(editing ? "保存" : "保存材料", backTo),
   ]);
-  const cancel = el("button", { type: "button", class: "btn" }, ["取消"]);
-  cancel.addEventListener("click", () => {
-    if (editing) back(`/materials/${encodeURIComponent(editing.id)}`);
-    else back("/materials");
-  });
-  buttons.appendChild(submit);
-  buttons.appendChild(cancel);
-  form.appendChild(buttons);
+  form.addEventListener("input", errors.reset);
 
-  bindEditor(form, () => [dateInput.value, sourceInput.value, titleInput.value, contentInput.value, tagInput.value, retained, [...selectedPersonIds].sort()], async () => {
-    errorBox.style.display = "none";
-    const title = titleInput.value.trim();
-    const source = sourceInput.value.trim();
-    // A textarea converts CRLF to LF, even if only the title was edited.
-    const body = editing && contentInput.value === initialContent ? editing.content : contentInput.value;
-    if (!title) {
-      errorBox.textContent = "请填写标题。";
-      errorBox.style.display = "block";
-      return;
-    }
-    if (!source && editing?.source !== "") {
-      errorBox.textContent = "请填写来源。";
-      errorBox.style.display = "block";
-      return;
-    }
-    if (!body.trim()) {
-      errorBox.textContent = "请粘贴原始材料。";
-      errorBox.style.display = "block";
-      return;
-    }
-
-    const typed = new Set(tagInput.value.split(",").map(t => t.trim()).filter(Boolean));
-    for (const tag of retained) typed.delete(tag);
-
-    const input = {
-      date: dateInput.value || todayISO(),
-      source,
-      title,
-      content: body,
-      tags: [...retained, ...typed],
-      personIds: Array.from(selectedPersonIds),
-    };
-
+  bindEditor(form, () => [date.value, source.value, title.value, content.value, tags.values(), [...people.selected]], async () => {
+    errors.reset();
+    if (!title.value.trim()) { errors.show("请填写标题。", title); return; }
+    if (!content.value.trim()) { errors.show("请填写原始材料。", content); return; }
+    if (!date.value) { errors.show("请填写发生日期。", date); return; }
+    if (!source.value.trim() && editing?.source !== "") { errors.show("请填写来源。", source); return; }
+    // Textareas normalize CRLF on read. Preserve the exact original for untouched text.
+    let body = content.value;
     if (editing) {
-      if (!await store.updateMaterial(editing.id, input)) return;
-      return `/materials/${encodeURIComponent(editing.id)}`;
+      if (body === initialContent) body = editing.content;
+      else if (editing.content.includes("\r\n") && !/[\r\n]/.test(editing.content.replace(/\r\n/g, ""))) {
+        body = body.replace(/\n/g, "\r\n");
+      }
+    }
+    const input = {
+      date: date.value, source: source.value, title: title.value, content: body,
+      tags: tags.values(), personIds: [...people.selected],
+    };
+    if (editing) {
+      if (await store.updateMaterial(editing.id, input)) return backTo;
     } else {
       const material = await store.addMaterial(input);
-      if (!material) return;
-      return `/materials/${encodeURIComponent(material.id)}`;
+      if (material) return `/materials/${encodeURIComponent(material.id)}`;
     }
   });
+  container.append(renderLayout({ title: editing ? "编辑材料" : "新建材料", content: form, showBack: true, backTo }));
+}
 
-  content.appendChild(form);
-  container.appendChild(
-    renderLayout({
-      title: editing ? "编辑材料" : "新建材料",
-      showBack: true,
-      backTo: editing
-        ? `/materials/${encodeURIComponent(editing.id)}`
-        : "/materials",
-      content,
-    })
-  );
+function personPicker(initial: string[]) {
+  const selected = new Set(initial);
+  const search = el("input", { type: "search", id: "material-people-search", class: "search-input",
+    placeholder: "姓名或人物类型" });
+  const selectedList = el("div", { class: "person-chips", "aria-label": "已选人物" });
+  const count = el("span", { class: "archive-empty", "aria-live": "polite" });
+  const results = el("div", { class: "person-chips editor-person-results" });
+  const create = el("button", { type: "button", class: "btn" }, ["＋ 新建人物"]);
+
+  function draw() {
+    count.textContent = selected.size ? `已选 ${selected.size} 人` : "未关联人物";
+    selectedList.replaceChildren();
+    results.replaceChildren();
+    const keyword = search.value.trim().toLowerCase();
+    for (const p of store.getPeople()) {
+      const active = selected.has(p.id);
+      if (!active && ![p.name, PERSON_TYPE_LABELS[p.type]].some(text => text.toLowerCase().includes(keyword))) continue;
+      const button = el("button", { type: "button", class: active ? "person-chip active" : "person-chip",
+        "aria-pressed": String(active) }, [p.name]);
+      button.onclick = () => {
+        if (active) selected.delete(p.id);
+        else selected.add(p.id);
+        draw();
+        search.focus();
+      };
+      (active ? selectedList : results).append(button);
+    }
+    if (!results.childElementCount) results.append(el("span", { class: "archive-empty" }, ["没有其他匹配人物。"]));
+  }
+  search.oninput = draw;
+  create.onclick = () => showPersonQuickCreate(async input => {
+    const person = await store.addPerson(input, true);
+    if (!person) return false;
+    selected.add(person.id);
+    draw();
+    return true;
+  });
+  draw();
+  return { selected, node: el("div", { class: "editor-people" }, [
+    count, selectedList, labeled("搜索人物", search), results, create,
+  ]) };
+}
+
+function tagEditor(initial: string[]) {
+  // Existing tags are individual values, not a string that must be split again.
+  const recorded = [...initial];
+  const counts = new Map<string, number>();
+  for (const material of store.getData().materials) {
+    for (const tag of new Set(material.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  }
+  const known = [...counts].sort(([a,x],[b,y]) => y - x || byName.compare(a,b));
+  const input = el("input", { id: "mat-tags", placeholder: "输入新标签或搜索已有标签", "aria-describedby": "tags-help" });
+  const chips = el("div", { class: "detail-chips", "aria-label": "现有标签" });
+  const hints = el("div", { class: "detail-chips", "aria-label": "标签建议" });
+  const split = (value: string) => value.split(/[,，]/).map(fragment => fragment.trim()).filter(Boolean);
+  const values = () => [...recorded, ...split(input.value)];
+  function draw() {
+    chips.replaceChildren(...recorded.map((tag, i) => {
+      const remove = el("button", { class: "filter-chip", type: "button", "aria-label": "移除标签 " + tag }, [tag + " ×"]);
+      remove.onclick = () => { recorded.splice(i, 1); draw(); input.focus(); };
+      return remove;
+    }));
+    const last = Math.max(input.value.lastIndexOf(","), input.value.lastIndexOf("，"));
+    const fragment = input.value.slice(last + 1).trim().toLowerCase();
+    const used = new Set(values());
+    hints.replaceChildren(...known.filter(([tag]) => !used.has(tag) && tag.toLowerCase().includes(fragment))
+      .slice(0, 8).map(([tag, frequency]) => {
+        const button = el("button", { class: "filter-chip", type: "button" }, [`${tag} · ${frequency}`]);
+        button.onclick = () => {
+          recorded.push(...split(input.value.slice(0, last + 1)), tag);
+          input.value = "";
+          draw();
+          input.focus();
+        };
+        return button;
+      }));
+  }
+  const add = el("button", { class: "btn", type: "button" }, ["添加为单个标签"]);
+  function addExact() {
+    if (!input.value.trim()) return;
+    recorded.push(input.value);
+    input.value = "";
+    draw();
+    input.focus();
+  }
+  add.onclick = addExact;
+  input.oninput = draw;
+  input.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); addExact(); }
+  };
+  draw();
+  return { values, node: el("div", { class: "editor-tags" }, [
+    labeled("标签", input),
+    el("p", { id: "tags-help", class: "hint" }, ["保存时用逗号分隔。含逗号的标签可按原样添加为单个标签。"]),
+    add, chips, hints,
+  ]) };
 }

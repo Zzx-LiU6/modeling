@@ -10,6 +10,7 @@ import type {
 import type { PersonType } from "./types/enums";
 import { loadData, saveData, type LoadResult } from "./core/storage";
 import { createEmptyAppData } from "./core/schema";
+import { checkEvidenceMultiplicity } from "./core/evidence";
 import { generateId } from "./utils/id";
 
 type Listener = () => void;
@@ -379,6 +380,7 @@ export class Store {
   }
 
   async addAnalysis(input: NewAnalysisInput): Promise<Analysis | undefined> {
+    checkEvidenceMultiplicity(input.evidence);
     const data = this.draft();
     if (!input.materialIds.length) throw new Error("请至少选择一份相关材料。");
     const person = data.people.find(
@@ -415,6 +417,13 @@ export class Store {
     const data = this.draft();
     const analysis = data.analyses.find((a) => a.id === id);
     if (!analysis) return false;
+    checkEvidenceMultiplicity(input.evidence, analysis.evidence);
+    if (analysis.subjectPersonId !== null && input.subjectPersonId === null) {
+      throw new Error("请保留有效的研究对象。");
+    }
+    if (analysis.materialIds.length > 0 && input.materialIds.length === 0) {
+      throw new Error("请至少保留一份相关材料。");
+    }
     const now = new Date().toISOString();
 
     if (input.subjectPersonId !== null) {
@@ -428,10 +437,10 @@ export class Store {
       analysis.subjectPersonId = null;
     }
 
-    analysis.title = input.title?.trim() || undefined;
+    if (input.title !== analysis.title) analysis.title = input.title?.trim() || undefined;
     analysis.materialIds = [...input.materialIds];
-    analysis.excerpt = input.excerpt?.trim() || undefined;
-    analysis.interpretation = input.interpretation?.trim() || undefined;
+    if (input.excerpt !== analysis.excerpt) analysis.excerpt = input.excerpt?.trim() || undefined;
+    if (input.interpretation !== analysis.interpretation) analysis.interpretation = input.interpretation?.trim() || undefined;
     analysis.traits = input.traits;
     analysis.evidence = input.evidence;
     analysis.updatedAt = now;

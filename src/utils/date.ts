@@ -1,5 +1,6 @@
 export function formatDate(iso: string): string {
   if (!iso) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const y = d.getFullYear();

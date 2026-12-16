@@ -118,11 +118,10 @@ export function assertCurrent(input: unknown): asserts input is AppData {
       text(t.name, path + ".traits.name");
       optional(t, path + ".traits", ["description"]);
     }
-    const seen = new Set<string>();
+    // Historical files can contain multiple valid evidence rows per function.
     for (const e of rows(a.evidence, path + ".evidence")) {
       const fn = text(e.function, path + ".evidence.function");
-      check(COGNITIVE_FUNCTIONS.some(f => f === fn) && !seen.has(fn), path + " 认知功能无效或重复。");
-      seen.add(fn);
+      check(COGNITIVE_FUNCTIONS.some(f => f === fn), path + " 认知功能无效。");
       check(e.direction === "support" || e.direction === "against", path + " 证据方向无效。");
       check(typeof e.strength === "number" && Number.isInteger(e.strength)
         && e.strength >= 1 && e.strength <= 5, path + " 证据强度无效。");

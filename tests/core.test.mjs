@@ -292,3 +292,40 @@ test('B03 numeric overflow in unknown fields must not silently become null', () 
   assert.equal(storage.loadData().kind, 'damaged');
   assert.equal(entries.get(key), raw);
 });
+
+test('B11 keeps already detached studies editable without allowing invalid references', async () => {
+  const d = fixture();
+  d.analyses[0].subjectPersonId = null;
+  d.analyses[0].materialIds = [];
+  entries.set(key, JSON.stringify(d));
+  const s = new Store();
+  const previous = s.getAnalysis('r');
+  assert.ok(await s.updateAnalysis('r', { ...previous, interpretation: '补充观察' }));
+  assert.equal(s.getAnalysis('r').subjectLabel, previous.subjectLabel);
+  assert.deepEqual(s.getAnalysis('r').evidence, previous.evidence);
+  assert.deepEqual(s.getAnalysis('r').materialIds, []);
+  const committed = entries.get(key);
+  assert.ok(!await s.updateAnalysis('r', { ...previous, materialIds: ['missing'] }));
+  await assert.rejects(() => s.updateAnalysis('r', { ...previous, subjectPersonId: 'missing' }));
+  await assert.rejects(() => s.addAnalysis({ ...previous, subjectPersonId: 'p' }));
+  assert.equal(entries.get(key), committed);
+});
+
+test('R3 reads and exports legacy evidence multiplicity, but rejects newly duplicated function rows', async () => {
+  const { computeFunctionModel } = await server.ssrLoadModule('/src/core/calculations.ts');
+  const d = fixture();
+  const study = d.analyses[0];
+  const fn = study.evidence[0].function;
+  study.evidence.push({ function: fn, direction: 'against', strength: 2, original: '旧记录扩展' });
+  assert.deepEqual(validateAppData(d).data, d);
+  entries.set(key, exportAppData(d));
+  const s = new Store();
+  assert.ok(await s.updateAnalysis(study.id, { ...study, interpretation: '新笔记' }));
+  assert.deepEqual(s.getAnalysis(study.id).evidence, study.evidence);
+  assert.deepEqual(computeFunctionModel(fn, [s.getAnalysis(study.id)]), computeFunctionModel(fn, [study]));
+  const added = [...study.evidence, { ...study.evidence[0] }];
+  const committed = entries.get(key);
+  await assert.rejects(() => s.addAnalysis(study), /最多/);
+  await assert.rejects(() => s.updateAnalysis(study.id, { ...study, evidence: added }), /最多/);
+  assert.equal(entries.get(key), committed);
+});

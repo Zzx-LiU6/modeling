@@ -140,11 +140,13 @@ class Flows(unittest.TestCase):
         p = self.page(d, '/materials/m1/add-analysis')
         p.select_option('#res-subject', 'p2')
         p.click('.material-preview summary')
-        p.fill('.step input[type=text]', '草稿标题')
+        p.fill('#research-title', '草稿标题')
         p.get_by_placeholder('引用片段', exact=False).fill('摘录')
         p.get_by_placeholder('我的观察', exact=False).fill('笔记')
         click(p, '＋ 添加人物判断')
         p.locator('.trait-row input').first.fill('谨慎')
+        if not p.locator('.editor-theory').evaluate('e=>e.open'):
+            p.locator('.editor-theory summary').click()
         click(p, '＋ 添加认知功能判断')
         original = raw(p)
         create = p.get_by_role('button', name='去材料库新建材料 →')
@@ -452,6 +454,223 @@ class Flows(unittest.TestCase):
         expect(p.locator('.rl-card-footer').first).to_contain_text('创建 · 2025-01-01')
         self.assertEqual(raw(p), original)
 
+    def test_r4_material_tag_frequency_and_people(self):
+        d = sample()
+        d['people'].append(dict(d['people'][0], id='p2', name='周予安'))
+        d['materials'][0]['tags'] = ['低频逗号,旧值', '复盘']
+        d['materials'][1]['tags'] = ['复盘']
+        p = self.page(d, '/materials/new')
+        expect(p.get_by_role('button', name='复盘 · 2', exact=True)).to_be_visible()
+        p.fill('#mat-title', '独立材料')
+        p.fill('#mat-content', '首行\n\n  次行')
+        p.fill('#mat-source', '访谈')
+        p.fill('#mat-tags', '低频')
+        click(p, '低频逗号,旧值 · 1')
+        p.fill('#mat-tags', '新标签甲，新标签乙')
+        click(p, '保存材料')
+        expect(p.locator('.material-title')).to_have_text('独立材料')
+        saved = json.loads(raw(p))['materials'][-1]
+        self.assertEqual(saved['personIds'], [])
+        self.assertEqual(saved['tags'], ['低频逗号,旧值', '新标签甲', '新标签乙'])
+        click(p, '编辑材料')
+        p.get_by_label('搜索人物').fill('周')
+        click(p, '周予安')
+        p.get_by_label('搜索人物').fill('林')
+        click(p, '小林')
+        p.get_by_label('搜索人物').fill('无匹配')
+        expect(p.locator('.person-chips .active')).to_have_count(2)
+        click(p, '保存')
+        expect(p.locator('.material-title')).to_have_text('独立材料')
+        self.assertEqual(json.loads(raw(p))['materials'][-1]['personIds'], ['p2', 'p'])
+
+    def test_r4_picker_scopes_pages_and_draft(self):
+        d = sample()
+        d['people'].append(dict(d['people'][0], id='q', name='周予安'))
+        d['materials'] += [
+            dict(d['materials'][0], id=f'bulk{i}', title=f'记录{i:02}', content=f'背景正文{i:02}',
+                 tags=[f'索引{i:02}'], source='归档' if i < 30 else '另一来源', personIds=['q'])
+            for i in range(45)
+        ]
+        d['analyses'] = [dict(id='r', subjectPersonId='p', subjectLabel='小林',
+                              materialIds=['bulk40','m1'], traits=[], evidence=[], **STAMP)]
+        p = self.page(d, '/analysis/r/edit')
+        original = raw(p)
+        expect(p.locator('.material-picker input')).to_have_count(20)
+        p.select_option('#picker-source', label='归档')
+        click(p,'下一页')
+        expect(p.locator('.material-picker input')).to_have_count(10)
+        chosen = p.locator('.material-picker input').first
+        newest = chosen.get_attribute('value')
+        chosen.check()
+        p.select_option('#picker-scope','subject')
+        p.select_option('#picker-source','')
+        expect(p.locator('.material-picker input')).to_have_count(2)
+        expect(p.locator('.selected-chip')).to_have_count(3)
+        p.select_option('#picker-scope','selected')
+        expect(p.locator('.material-picker input')).to_have_count(3)
+        index = int(newest[4:])
+        for search in (f'背景正文{index:02}',f'索引{index:02}'):
+            p.fill('#picker-search', search)
+            expect(p.locator('.material-picker input')).to_have_count(1)
+            expect(p.locator('.material-picker input')).to_be_checked()
+        click(p,'确认选材')
+        self.assertEqual(raw(p), original)
+        p.locator('.research-picker-details summary').click()
+        expect(p.locator('#picker-search')).to_have_value(f'索引{index:02}')
+        click(p,'取消选择 m1')
+        click(p,'保存')
+        expect(p.locator('h1')).to_have_text('研究详情')
+        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['bulk40',newest])
+
+    def test_r4_existing_research_material_detour(self):
+        d = sample()
+        d['analyses'] = [dict(id='r', subjectPersonId='p', subjectLabel='小林', materialIds=['m1'], **STAMP,
+                              traits=[dict(name='核对', description='复查')], evidence=[
+                                  dict(function='Ti', direction='support', strength=3, reasoning='原有理由')])]
+        p = self.page(d, '/analysis/r/edit')
+        original = raw(p)
+        p.fill('#research-interpretation','待续笔记')
+        p.fill('#evidence-reason-0','草稿理由')
+        p.locator('.editor-theory summary').click()
+        click(p,'去材料库新建材料 →')
+        click(p,'取消')
+        expect(p.locator('#research-interpretation')).to_have_value('待续笔记')
+        self.assertEqual(raw(p), original)
+        click(p,'去材料库新建材料 →')
+        p.fill('#mat-title','中途归档')
+        p.fill('#mat-source','手记')
+        p.fill('#mat-content','长材料\n第二行')
+        p.evaluate("""() => {window.originalWrite = Storage.prototype.setItem;
+          Storage.prototype.setItem = () => { throw new DOMException('模拟写入失败','QuotaExceededError'); };}""")
+        click(p,'保存材料')
+        expect(p.locator('[role=alert]')).to_contain_text('模拟写入失败')
+        expect(p.locator('#mat-content')).to_have_value('长材料\n第二行')
+        self.assertEqual(raw(p), original)
+        p.evaluate('() => { Storage.prototype.setItem = window.originalWrite; }')
+        click(p,'保存材料')
+        expect(p).to_have_url(self.url+'#/analysis/r/edit')
+        expect(p.locator('#research-interpretation')).to_have_value('待续笔记')
+        expect(p.locator('.editor-theory')).not_to_have_attribute('open','')
+        p.locator('.editor-theory summary').click()
+        expect(p.locator('#evidence-reason-0')).to_have_value('草稿理由')
+        expect(p.locator('.selected-chip')).to_have_count(2)
+        data = json.loads(raw(p))
+        self.assertEqual(data['analyses'], d['analyses'])
+        click(p,'保存')
+        expect(p.locator('h1')).to_have_text('研究详情')
+        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['m1',data['materials'][-1]['id']])
+
+    def test_r4_research_repeat_rows_and_duplicate_guard(self):
+        p = self.page(sample(), '/person/p/new-research')
+        click(p,'保存研究')
+        expect(p.locator('#picker-search')).to_have_attribute('aria-invalid','true')
+        self.assertEqual(json.loads(raw(p))['analyses'], [])
+        p.locator('.material-picker input').first.check()
+        for i in range(3):
+            click(p,'＋ 添加人物判断')
+            p.fill(f'#trait-name-{i}', f'判断{i}')
+            p.fill(f'#trait-description-{i}', f'描述{i}')
+        click(p,'移除判断 3')
+        p.locator('.editor-theory summary').click()
+        for _ in range(3):
+            click(p,'＋ 添加认知功能判断')
+        click(p,'移除证据 3')
+        a = p.locator('#evidence-function-0')
+        b = p.locator('#evidence-function-1')
+        f = a.input_value()
+        self.assertEqual(b.locator(f'option[value={f}]').count(),0)
+        a.select_option('Ti')
+        self.assertEqual(b.locator('option[value=Ti]').count(),0)
+        p.select_option('#evidence-direction-1','against')
+        p.select_option('#evidence-strength-1','5')
+        p.fill('#evidence-reason-1','出现反向证据')
+        click(p,'保存研究')
+        expect(p.locator('h1')).to_have_text('研究详情')
+        saved = json.loads(raw(p))['analyses'][0]
+        self.assertEqual([t['name'] for t in saved['traits']], ['判断0','判断1'])
+        self.assertEqual(len(saved['evidence']), 2)
+        self.assertEqual(saved['evidence'][1]['reasoning'], '出现反向证据')
+        click(p,'编辑研究')
+        expect(p.locator('#trait-description-1')).to_have_value('描述1')
+        expect(p.locator('#evidence-strength-1')).to_have_value('5')
+
+    def test_r4_legacy_review_with_missing_links_and_duplicate_evidence(self):
+        d = sample()
+        d['people'] = []
+        d['materials'] = []
+        duplicate = [dict(function='Ti',direction='support',strength=4,reasoning='旧证据甲', legacy=True),
+                     dict(function='Ti',direction='against',strength=2,reasoning='旧证据乙')]
+        d['analyses'] = [dict(id='r', subjectPersonId=None, subjectLabel='旧人物', materialIds=[], title='历史研究',
+                              traits=[dict(name='判断甲', description='保留', extra='旧字段')],
+                              evidence=duplicate, **STAMP)]
+        p = self.page(d, '/analysis/r/edit')
+        expect(p.get_by_text('旧人物（原人物已删除）')).to_be_visible()
+        expect(p.get_by_text('此研究目前没有关联材料', exact=False)).to_be_visible()
+        expect(p.get_by_text('历史重复证据', exact=False)).to_be_visible()
+        expect(p.locator('#evidence-function-1')).to_have_value('Ti')
+        p.fill('#research-interpretation','历史笔记更新')
+        click(p,'保存')
+        expect(p.locator('h1')).to_have_text('研究详情')
+        result = json.loads(raw(p))['analyses'][0]
+        self.assertEqual(result['evidence'], duplicate)
+        self.assertEqual(result['traits'], d['analyses'][0]['traits'])
+        self.assertEqual((result['subjectPersonId'],result['subjectLabel'],result['materialIds']), (None,'旧人物',[]))
+        p.goto(self.url+'#/materials/new')
+        for field in ['title','source','content']:
+            p.fill('#mat-'+field,'无人物材料')
+        click(p,'保存材料')
+        expect(p.locator('h1')).to_have_text('材料详情')
+        click(p,'＋ 开始一次研究')
+        click(p,'保存研究')
+        expect(p.locator('#res-subject')).to_have_attribute('aria-invalid','true')
+        self.assertEqual(len(json.loads(raw(p))['analyses']),1)
+
+    def test_r4_calendar_date_in_shanghai_and_los_angeles(self):
+        for tz in ['Asia/Shanghai','America/Los_Angeles']:
+            with self.subTest(timezone=tz):
+                ctx = self.browser.new_context(timezone_id=tz)
+                self.addCleanup(ctx.close)
+                p = self.page(sample(),'/person/p',context=ctx)
+                p.get_by_role('tab',name='关联材料').click()
+                expect(p.locator('#person-materials .material-card-inner').first).to_contain_text('2025-03-08')
+                p.goto(self.url+'#/materials/m1/edit')
+                expect(p.locator('#mat-date')).to_have_value('2025-03-08')
+                before = raw(p)
+                p.fill('#mat-date','')
+                click(p,'保存')
+                expect(p.locator('#mat-date')).to_have_attribute('aria-invalid','true')
+                expect(p.get_by_text('请填写发生日期。')).to_be_visible()
+                self.assertEqual(raw(p),before)
+                p.fill('#mat-date','2025-03-09')
+                click(p,'保存')
+                expect(p.locator('time')).to_have_text('2025-03-09')
+                self.assertEqual(json.loads(raw(p))['materials'][0]['date'],'2025-03-09')
+
+    def test_r4_editor_widths_and_mobile_accessibility(self):
+        d = sample()
+        d['people'][0]['name'] = '长名称'+'P'*110
+        d['materials'][0]['title'] = '长材料标题'+'M'*140
+        d['materials'][0]['tags'] = ['长标签'+'T'*155, '逗号,标签', '逗号,标签']
+        d['analyses'] = [dict(id='r',subjectPersonId='p',subjectLabel=d['people'][0]['name'],
+                              materialIds=['m1'],traits=[dict(name='判断')],evidence=[],**STAMP)]
+        p = self.page(d, '/materials/m1/edit')
+        original = raw(p)
+        for width in [320,390,820,1024,1440]:
+            p.set_viewport_size(dict(width=width,height=760))
+            for route, label in [
+                ('materials/m1/edit','标签'),('analysis/r/edit','观察与解释'),('person/p/edit','简短描述'),
+                ('analysis/r/add-materials','搜索材料'),
+            ]:
+                with self.subTest(width=width,route=route):
+                    p.goto(self.url+'#/'+route)
+                    field = p.get_by_label(label,exact=True)
+                    field.evaluate('e=>e.scrollIntoView({block:"center"})')
+                    self.assertTrue(field.evaluate('e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+8,r.y+r.height/2))}'))
+                    self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
+                    self.assertTrue(p.locator('.form-actions button[type=submit]').evaluate(
+                        'e=>{const r=e.getBoundingClientRect();return e===document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)}'))
+        self.assertEqual(raw(p),original)
+
     def test_workspace_layout(self):
         d = sample()
         d['materials'][0]['title'] = 'A' * 120
@@ -502,6 +721,8 @@ class Flows(unittest.TestCase):
         p = self.page(sample(), '/person/p/add-analysis')
         expect(p).to_have_url(self.url + '#/person/p/new-research')
         p.locator('.material-picker input').first.check()
+        if not p.locator('.editor-theory').evaluate('e=>e.open'):
+            p.locator('.editor-theory summary').click()
         click(p, '＋ 添加认知功能判断')
         click(p, '保存研究')
         expect(p.locator('h1')).to_have_text('研究详情')
@@ -517,9 +738,9 @@ class Flows(unittest.TestCase):
         p.check('.material-picker input')
         click(p, '确认添加')
         click(p, '编辑研究')
-        p.fill('.step input[type=text]', '回查原文')
+        p.fill('#research-title', '回查原文')
         click(p, '保存')
-        expect(p.locator('h2')).to_have_text('回查原文')
+        expect(p.locator('.research-detail-title')).to_have_text('回查原文')
         q = self.page(route=route, context=p.context)
         expect(q.locator('.research-material-item')).to_have_count(2)
         q.locator('.research-material-remove').first.click()
@@ -647,6 +868,8 @@ class Flows(unittest.TestCase):
         expect(p.locator('#quick-person-name')).to_have_value('人物未保存')
         expect(p.locator('#mat-content')).to_have_value('材料未提交')
         self.assertIsNone(raw(p))
+        candidate = json.loads(download(p, '导出未保存副本'))
+        self.assertEqual(candidate['people'][0]['name'], '人物未保存')
         p.evaluate('() => { Storage.prototype.setItem = window.write; }')
         click(p, '创建并选中')
         expect(p.locator('[role=status]')).to_contain_text('材料尚未保存')
