@@ -712,6 +712,113 @@ class Flows(unittest.TestCase):
         expect(q.locator('main')).to_contain_text('拒绝读取')
         expect(q.locator('.archive-nav')).to_have_count(0)
 
+    def test_r5_search_matches_committed_content(self):
+        d = sample()
+        d['people'][0].update(name='林知遥',description='CaseTest人物')
+        d['materials'][0].update(content='会议正文：核对版本 Alpha',tags=['关键标签'])
+        d['analyses'] = [dict(id='detached', subjectPersonId=None, subjectLabel='先前研究对象', materialIds=[],
+                             excerpt='原文摘录', interpretation='分析笔记 Beta', traits=[],
+                             evidence=[dict(function='Ti', direction='support', strength=3, reasoning='推断理由')], **STAMP)]
+        p = self.page(d,'/search')
+        before = raw(p)
+        query = p.get_by_role('searchbox', name='跨库搜索')
+        expect(query).to_be_focused()
+        expect(p.locator('main')).to_contain_text('输入关键词')
+        for keyword, group, title in [('林知遥','人物','林知遥'),('casetest','人物','林知遥'),
+                                      ('alpha','材料','m1'),('关键标签','材料','m1'),
+                                      ('beta','研究','未命名研究'),('推断理由','研究','未命名研究'),
+                                      ('先前研究对象','研究','未命名研究')]:
+            query.fill(keyword)
+            expect(p.get_by_role('region',name=group+'结果').get_by_role('link',name=title)).to_be_visible()
+            expect(p.locator('.search-excerpt mark').first).to_have_text(keyword,ignore_case=True)
+        p.get_by_role('link',name='未命名研究',exact=True).click()
+        expect(p).to_have_url(self.url+'#/analysis/detached')
+        click(p,'← 返回')
+        expect(query).to_have_value('先前研究对象')
+        click(p,'清空关键词')
+        expect(query).to_be_focused()
+        query.fill('不存在[.*]')
+        expect(p.locator('main')).to_contain_text('没有匹配结果')
+        self.assertEqual(raw(p),before)
+
+    def test_r5_search_history_large_results_and_draft(self):
+        d = sample()
+        m = d['materials'][0]
+        d['materials'] = [dict(m,id='row'+str(i),title='匹配材料'+str(i)) for i in range(45)]
+        p = self.page(d,'/materials/row0/edit')
+        before = raw(p)
+        p.fill('#mat-title','尚未提交的私有文本')
+        p.get_by_role('navigation',name='工作空间').get_by_role('link',name='全局搜索').click()
+        expect(p.get_by_role('dialog')).to_contain_text('有未保存的修改')
+        click(p,'继续编辑')
+        expect(p.locator('#mat-title')).to_have_value('尚未提交的私有文本')
+        p.get_by_role('navigation',name='工作空间').get_by_role('link',name='全局搜索').click()
+        click(p,'保留草稿并搜索')
+        query = p.get_by_role('searchbox',name='跨库搜索')
+        query.fill('尚未提交的私有文本')
+        expect(p.locator('main')).to_contain_text('没有匹配结果')
+        query.fill('匹配材料')
+        p.get_by_role('combobox',name='结果类型').select_option('材料')
+        group = p.get_by_role('region',name='材料结果')
+        expect(group.get_by_role('link')).to_have_count(8)
+        expect(group.locator('h2')).to_have_text('材料 · 45 条')
+        click(p,'查看更多')
+        result = group.get_by_role('link').last
+        result.scroll_into_view_if_needed()
+        scroll = p.evaluate('scrollY')
+        result.click()
+        expect(p.locator('h1')).to_have_text('材料详情')
+        click(p,'← 返回')
+        expect(query).to_have_value('匹配材料')
+        expect(group).to_contain_text('第 2 / 6 页')
+        self.assertAlmostEqual(p.evaluate('scrollY'),scroll,delta=2)
+        click(p,'关闭搜索')
+        expect(p.locator('#mat-title')).to_have_value('尚未提交的私有文本')
+        self.assertEqual(raw(p),before)
+
+    def test_r5_search_suspended_draft_rejects_stale_save(self):
+        p = self.page(sample(), '/materials/m1/edit')
+        p.fill('#mat-title','原编辑草稿')
+        p.get_by_role('navigation',name='工作空间').get_by_role('link',name='全局搜索').click()
+        click(p,'保留草稿并搜索')
+        p.goto(self.url+'#/materials/m1/edit')
+        p.fill('#mat-title','同页更新后的资料')
+        click(p,'保存')
+        expect(p.locator('.material-title')).to_have_text('同页更新后的资料')
+        committed = raw(p)
+        p.go_back()
+        click(p,'关闭搜索')
+        expect(p.locator('#mat-title')).to_have_value('原编辑草稿')
+        click(p,'保存')
+        expect(p.locator('[role=alert]')).to_contain_text('资料库在搜索期间已变更')
+        expect(p.locator('#mat-title')).to_have_value('原编辑草稿')
+        self.assertEqual(raw(p),committed)
+
+    def test_r5_layout_and_search_protection(self):
+        p = self.page(sample(), '/more')
+        before = raw(p)
+        for width in (320,390,820,1024,1440):
+            p.set_viewport_size(dict(width=width,height=820))
+            nav = p.get_by_role('navigation', name='工作空间')
+            if width <= 640:
+                nav.get_by_role('link',name='更多').click()
+                expect(p.locator('main').get_by_role('link',name='使用指南')).to_be_visible()
+                p.locator('main').get_by_role('link',name='数据管理').click()
+                p.locator('.app-header').get_by_role('link',name='全局搜索').click()
+            else:
+                nav.get_by_role('link',name='数据管理').click()
+                nav.get_by_role('link',name='全局搜索').click()
+            expect(p.locator('h1')).to_have_text('全局搜索')
+            p.get_by_role('searchbox',name='跨库搜索').fill('访谈')
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
+            click(p,'关闭搜索')
+            expect(p.locator('h1')).to_have_text('数据管理')
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
+        self.assertEqual(raw(p),before)
+        q = self.page('{"schemaVersion":8}', '/search')
+        expect(q.locator('h1')).to_have_text('本地资料保护模式')
+        expect(q.locator('input[type=search]')).to_have_count(0)
+
     def test_workspace_layout(self):
         d = sample()
         d['materials'][0]['title'] = 'A' * 120

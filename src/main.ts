@@ -4,11 +4,12 @@ import "./styles/components.css";
 import "./styles/archive.css";
 
 import { parseHash, navigate, type Route } from "./router";
-import { redirect, refreshView, startNavigation } from "./navigation";
+import { redirect, archiveChanged, startNavigation } from "./navigation";
 import { mountMessages, renderStartup } from "./components/dataSafety";
 import { store } from "./store";
 import { clear } from "./utils/dom";
 import { renderPeople } from "./views/peopleView";
+import { renderSearch } from "./views/searchView";
 import { renderData } from "./views/dataView";
 import { renderMore } from "./views/moreView";
 import { renderHome } from "./views/homeView";
@@ -50,6 +51,9 @@ function render(route: Route): void {
   switch (route.name) {
     case "people":
       renderPeople(app!);
+      break;
+    case "search":
+      renderSearch(app!);
       break;
     case "data":
       renderData(app!);
@@ -111,8 +115,9 @@ function render(route: Route): void {
   }
 }
 
-startNavigation(app, () => render(parseHash(window.location.hash)));
-store.subscribe(refreshView);
+startNavigation(app, () => render(parseHash(window.location.hash)),
+  () => store.setError("资料库在搜索期间已变更。请保留当前输入并核对最新资料后再编辑。"));
+store.subscribe(archiveChanged);
 
 /* 首次访问：无数据且未 onboarded 时弹欢迎 */
 const data = store.getData();

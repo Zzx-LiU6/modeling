@@ -20,6 +20,7 @@ export interface LayoutOptions {
 const destinations = [
   ["/", "研究工作台", "工作台", "home"], ["/people", "人物档案", "人物", "users"],
   ["/materials", "材料库", "材料", "library"], ["/research", "研究库", "研究", "research"],
+  ["/search", "全局搜索", "搜索", "search"],
   ["/data", "数据管理", "数据", "data"],
   ["/more", "更多", "更多", "more"],
   ["/how-it-works", "使用指南", "指南", "help"],
@@ -33,7 +34,7 @@ function navigation() {
     functionDetail: "/people", materials: "/materials", newMaterial: "/materials", editMaterial: "/materials",
     materialDetail: "/materials", addAnalysis: "/research", researchLibrary: "/research", newResearch: "/research",
     researchDetail: "/research", editResearch: "/research", addMaterialsToResearch: "/research",
-    data: "/data", more: "/more", howItWorks: "/how-it-works", notFound: "",
+    search: "/search", data: "/data", more: "/more", howItWorks: "/how-it-works", notFound: "",
   }[routes.name];
   nav.append(el("a", { class: "archive-brand", href: "#/", "aria-label": "Cognitive Model 首页" }, [
     el("span", { class: "brand-mark" }, ["CM"]), el("span", {}, ["Cognitive Model"]),
@@ -43,7 +44,7 @@ function navigation() {
       el("span", { class: "nav-icon icon-" + icon, "aria-hidden": "true" }),
       el("span", { class: "nav-full" }, [title]), el("span", { class: "nav-short" }, [short]),
     ]);
-    if (path === active || (path === "/more" && ["/data", "/how-it-works"].includes(active))) item.setAttribute("aria-current", "location");
+    if (path === active || (path === "/more" && ["/data", "/how-it-works", "/search"].includes(active))) item.setAttribute("aria-current", "location");
     nav.append(item);
   }
   return nav;
@@ -87,6 +88,10 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
     header.appendChild(actionBtn);
   }
 
+  if (!["search", "more"].includes(parseHash(location.hash).name)) {
+    header.append(el("a", { class: "btn mobile-search", href: "#/search", "aria-label": "全局搜索" },
+      [el("span", { class: "nav-icon icon-search", "aria-hidden": "true" })]));
+  }
   root.appendChild(header);
 
   const main = el("main", { class: "app-main" });
