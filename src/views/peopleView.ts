@@ -1,3 +1,4 @@
+import { viewState } from "../navigation";
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
@@ -14,12 +15,11 @@ interface PeopleState {
   typeFilter: PersonType | "";
 }
 
-const state: PeopleState = {
-  query: "",
-  typeFilter: "",
-};
-
 export function renderPeople(container: HTMLElement): void {
+  const state = viewState<PeopleState>("list", () => ({
+    query: "",
+    typeFilter: "",
+  }));
   clear(container);
 
   const content = el("div", { class: "view-home" });
@@ -104,5 +104,5 @@ export function renderPeople(container: HTMLElement): void {
 
   refresh();
 
-  container.appendChild(renderLayout({ title: "人物档案", content }));
+  container.appendChild(renderLayout({ title: "人物档案", showBack: true, backTo: "/", content }));
 }

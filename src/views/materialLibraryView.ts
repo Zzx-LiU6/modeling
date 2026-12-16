@@ -1,3 +1,4 @@
+import { viewState } from "../navigation";
 import type { Material, MaterialFilters } from "../types/model";
 import { store } from "../store";
 import { navigate } from "../router";
@@ -7,23 +8,19 @@ import { renderLayout } from "../components/layout";
 
 const PAGE_SIZE = 20;
 
-const SCROLL_RESTORE_KEY = "cognitive-model:restore-materials-scroll";
 
 interface LibraryState {
   query: string;
   filters: MaterialFilters;
   page: number;
-  scrollY: number;
 }
 
-const state: LibraryState = {
-  query: "",
-  filters: {},
-  page: 1,
-  scrollY: 0,
-};
-
 export function renderMaterialLibrary(container: HTMLElement): void {
+  const state = viewState<LibraryState>("list", () => ({
+    query: "",
+    filters: {},
+    page: 1,
+  }));
   clear(container);
 
   const content = el("div", { class: "view-material-library" });
@@ -46,7 +43,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
   searchInput.addEventListener("input", () => {
     state.query = searchInput.value;
     state.page = 1;
-    state.scrollY = 0;
     refresh();
   });
   searchRow.appendChild(searchInput);
@@ -60,7 +56,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
   sourceSelect.addEventListener("change", () => {
     state.filters.source = sourceSelect.value || undefined;
     state.page = 1;
-    state.scrollY = 0;
     refresh();
   });
   filterRow.appendChild(sourceSelect);
@@ -70,7 +65,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
   tagSelect.addEventListener("change", () => {
     state.filters.tag = tagSelect.value || undefined;
     state.page = 1;
-    state.scrollY = 0;
     refresh();
   });
   filterRow.appendChild(tagSelect);
@@ -83,7 +77,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
   dateFrom.addEventListener("change", () => {
     state.filters.dateFrom = dateFrom.value || undefined;
     state.page = 1;
-    state.scrollY = 0;
     refresh();
   });
   filterRow.appendChild(dateFrom);
@@ -96,7 +89,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
   dateTo.addEventListener("change", () => {
     state.filters.dateTo = dateTo.value || undefined;
     state.page = 1;
-    state.scrollY = 0;
     refresh();
   });
   filterRow.appendChild(dateTo);
@@ -108,7 +100,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
     state.query = "";
     state.filters = {};
     state.page = 1;
-    state.scrollY = 0;
     searchInput.value = "";
     sourceSelect.value = "";
     tagSelect.value = "";
@@ -156,7 +147,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
         }
         state.filters.personIds = next.length > 0 ? next : undefined;
         state.page = 1;
-        state.scrollY = 0;
         renderPersonFilter();
         refresh();
       });
@@ -172,7 +162,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
       clearPerson.addEventListener("click", () => {
         state.filters.personIds = undefined;
         state.page = 1;
-        state.scrollY = 0;
         renderPersonFilter();
         refresh();
       });
@@ -197,15 +186,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
   );
 
   refresh();
-
-  /* ------- 从材料详情返回时恢复滚动位置 ------- */
-  const shouldRestore =
-    sessionStorage.getItem(SCROLL_RESTORE_KEY) === "1";
-  sessionStorage.removeItem(SCROLL_RESTORE_KEY);
-  if (shouldRestore && state.scrollY > 0) {
-    const target = state.scrollY;
-    setTimeout(() => window.scrollTo(0, target), 0);
-  }
 
   function refresh(): void {
     clear(listWrap);
@@ -249,7 +229,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
       prev.addEventListener("click", () => {
         if (state.page > 1) {
           state.page--;
-          state.scrollY = 0;
           refresh();
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -278,7 +257,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
         );
         btn.addEventListener("click", () => {
           state.page = p;
-          state.scrollY = 0;
           refresh();
           window.scrollTo({ top: 0, behavior: "smooth" });
         });
@@ -294,7 +272,6 @@ export function renderMaterialLibrary(container: HTMLElement): void {
       next.addEventListener("click", () => {
         if (state.page < totalPages) {
           state.page++;
-          state.scrollY = 0;
           refresh();
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -329,8 +306,6 @@ function renderMaterialRow(material: Material): HTMLElement {
   const btn = el("button", { class: "material-card-inner", type: "button" });
 
   btn.addEventListener("click", () => {
-    /* 记录当前滚动位置，返回时恢复 */
-    state.scrollY = window.scrollY;
     navigate(`/materials/${encodeURIComponent(material.id)}`);
   });
 

@@ -1,5 +1,5 @@
 import { store } from "../store";
-import { navigate } from "../router";
+import { back, bindEditor } from "../navigation";
 import { el, clear } from "../utils/dom";
 import {
   PERSON_TYPES,
@@ -122,15 +122,14 @@ export function renderPersonForm(
   ]);
   const cancel = el("button", { type: "button", class: "btn" }, ["取消"]);
   cancel.addEventListener("click", () => {
-    if (editing) navigate(`/person/${encodeURIComponent(editing.id)}`);
-    else navigate("/people");
+    if (editing) back(`/person/${encodeURIComponent(editing.id)}`);
+    else back("/people");
   });
   buttons.appendChild(submit);
   buttons.appendChild(cancel);
   form.appendChild(buttons);
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
+  bindEditor(form, () => [nameInput.value, typeSelect.value, birthdayInput.value, mbtiInput.value, genderSelect.value, descInput.value], async () => {
     const name = nameInput.value.trim();
     if (!name) {
       errorBox.textContent = "请输入名称。";
@@ -147,11 +146,11 @@ export function renderPersonForm(
     };
     if (editing) {
       if (!await store.updatePerson(editing.id, input)) return;
-      navigate(`/person/${encodeURIComponent(editing.id)}`);
+      return `/person/${encodeURIComponent(editing.id)}`;
     } else {
       const person = await store.addPerson(input);
       if (!person) return;
-      navigate(`/person/${encodeURIComponent(person.id)}`);
+      return `/person/${encodeURIComponent(person.id)}`;
     }
   });
 

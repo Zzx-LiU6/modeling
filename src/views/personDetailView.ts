@@ -1,3 +1,4 @@
+import { refreshView, viewState } from "../navigation";
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
@@ -19,9 +20,11 @@ import type { Analysis, Trait, Material } from "../types/model";
 const RESEARCH_PAGE_SIZE = 8;
 const MATERIAL_PAGE_SIZE = 12;
 
-const researchLimitStore = new Map<string, number>();
-const materialSearchStore = new Map<string, string>();
-const materialsSectionOpenStore = new Map<string, boolean>();
+function personViewState() {
+  return viewState("person", () => ({
+    researchLimit: RESEARCH_PAGE_SIZE, materialLimit: MATERIAL_PAGE_SIZE, query: "", theory: false,
+  }));
+}
 
 export function renderPersonDetail(
   container: HTMLElement,
@@ -42,8 +45,7 @@ export function renderPersonDetail(
     return;
   }
 
-  let researchLimit =
-    researchLimitStore.get(personId) ?? RESEARCH_PAGE_SIZE;
+  const state = personViewState();
 
   const allAnalyses = store.getData().analyses;
   const allMaterials = store.getData().materials;
@@ -159,9 +161,8 @@ export function renderPersonDetail(
   content.appendChild(statsSection);
 
   /* ------- 相关材料（折叠） ------- */
-  content.appendChild(
-    renderPersonMaterialsSection(personId, personMaterials)
-  );
+  const overview = el("div", { id: "person-overview", role: "tabpanel", "aria-labelledby": "overview-tab" });
+  overview.appendChild(renderPersonMaterialsSection(personMaterials));
 
   /* ------- 我的研究 ------- */
   const researchSection = el("section", { class: "person-research" });
@@ -180,22 +181,21 @@ export function renderPersonDetail(
     );
   } else {
     const listWrap = el("div", { class: "research-list" });
-    const shown = sortedResearch.slice(0, researchLimit);
+    const shown = sortedResearch.slice(0, state.researchLimit);
     for (const a of shown) {
       listWrap.appendChild(renderCompactAnalysisCard(a));
     }
     researchSection.appendChild(listWrap);
 
-    if (sortedResearch.length > researchLimit) {
+    if (sortedResearch.length > state.researchLimit) {
       const moreBtn = el(
         "button",
         { class: "btn-link research-more", type: "button" },
-        [`显示更多（还有 ${sortedResearch.length - researchLimit} 条）`]
+        [`显示更多（还有 ${sortedResearch.length - state.researchLimit} 条）`]
       );
       moreBtn.addEventListener("click", () => {
-        researchLimit += RESEARCH_PAGE_SIZE;
-        researchLimitStore.set(personId, researchLimit);
-        renderPersonDetail(container, personId);
+        state.researchLimit += RESEARCH_PAGE_SIZE;
+        refreshView();
       });
       researchSection.appendChild(moreBtn);
     }
@@ -210,28 +210,42 @@ export function renderPersonDetail(
     navigate(`/person/${encodeURIComponent(personId)}/new-research`)
   );
   researchSection.appendChild(startResearchBtn);
-  content.appendChild(researchSection);
+  overview.appendChild(researchSection);
 
   /* ------- 人物判断 ------- */
-  content.appendChild(renderTraitSection(personAnalyses));
+  overview.appendChild(renderTraitSection(personAnalyses));
 
   /* ------- 理论视角：荣格八维 ------- */
-  const theorySection = el("section", { class: "theory-section" });
-  const details = el("details", { class: "theory-details" });
-  details.appendChild(
-    el("summary", { class: "theory-summary" }, [
-      "理论视角：荣格八维",
-      el("span", { class: "theory-hint" }, ["（可选解释框架）"]),
-    ])
-  );
-  details.appendChild(
-    el("p", { class: "model-note" }, [
-      "以下模型根据针对该人物的研究实时计算，只反映当前证据的倾向，不代表这个人本身的固定类型。",
-    ])
-  );
-  details.appendChild(renderFunctionModel(model, personId));
-  theorySection.appendChild(details);
-  content.appendChild(theorySection);
+  const theory = el("section", { id: "person-theory", role: "tabpanel", "aria-labelledby": "theory-tab" }, [
+    el("p", { class: "model-note" }, ["以下模型根据针对该人物的研究实时计算，只反映当前证据的倾向，不代表这个人本身的固定类型。"]),
+    renderFunctionModel(model, personId),
+  ]);
+  const tabs = el("div", { class: "person-tabs", role: "tablist", "aria-label": "人物详情" });
+  const panels = [overview, theory];
+  function selectTab(selected: number) {
+    state.theory = selected === 1;
+    panels.forEach((panel, i) => {
+      panel.hidden = i !== selected;
+      const button = tabs.children[i] as HTMLButtonElement;
+      button.tabIndex = i === selected ? 0 : -1;
+      button.setAttribute("aria-selected", String(i === selected));
+    });
+  }
+  panels.forEach((panel, i) => {
+    const button = el("button", { id: panel.getAttribute("aria-labelledby")!, type: "button", role: "tab",
+      class: "btn", "aria-controls": panel.id }, [i === 0 ? "档案概览" : "认知功能"]);
+    button.onclick = () => selectTab(i);
+    button.onkeydown = event => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - i;
+      selectTab(next);
+      (tabs.children[next] as HTMLButtonElement).focus();
+    };
+    tabs.append(button);
+  });
+  selectTab(state.theory ? 1 : 0);
+  content.append(tabs, overview, theory);
 
   container.appendChild(
     renderLayout({
@@ -246,7 +260,6 @@ export function renderPersonDetail(
 /* ---------------- 相关材料区块（折叠） ---------------- */
 
 function renderPersonMaterialsSection(
-  personId: string,
   materials: Material[]
 ): HTMLElement {
   const section = el("section", { class: "person-materials" });
@@ -254,13 +267,7 @@ function renderPersonMaterialsSection(
   const details = el("details", {
     class: "person-materials-details",
   }) as HTMLDetailsElement;
-  if (materialsSectionOpenStore.get(personId)) {
-    details.open = true;
-  }
-  details.addEventListener("toggle", () => {
-    materialsSectionOpenStore.set(personId, details.open);
-  });
-
+  const state = personViewState();
   const summary = el("summary", { class: "person-materials-summary" });
   summary.appendChild(
     el("span", { class: "person-materials-title" }, ["📁 相关材料"])
@@ -293,17 +300,15 @@ function renderPersonMaterialsSection(
     class: "search-input",
     placeholder: "在相关材料中搜索…",
   }) as HTMLInputElement;
-  const savedQuery = materialSearchStore.get(personId) ?? "";
+  const savedQuery = state.query;
   searchInput.value = savedQuery;
 
   const listWrap = el("div", { class: "person-materials-list-wrap" });
   const moreWrap = el("div", { class: "person-materials-more" });
 
-  let showCount = MATERIAL_PAGE_SIZE;
-
   function refresh(): void {
     const q = searchInput.value.trim().toLowerCase();
-    materialSearchStore.set(personId, searchInput.value);
+    state.query = searchInput.value;
 
     const filtered = materials.filter((m) => {
       if (!q) return true;
@@ -323,7 +328,7 @@ function renderPersonMaterialsSection(
       return;
     }
 
-    const shown = filtered.slice(0, showCount);
+    const shown = filtered.slice(0, state.materialLimit);
     const ul = el("ul", { class: "material-list" });
     for (const m of shown) {
       ul.appendChild(renderPersonMaterialRow(m));
@@ -337,7 +342,7 @@ function renderPersonMaterialsSection(
         [`显示更多（还有 ${filtered.length - shown.length} 份）`]
       );
       moreBtn.addEventListener("click", () => {
-        showCount += MATERIAL_PAGE_SIZE;
+        state.materialLimit += MATERIAL_PAGE_SIZE;
         refresh();
       });
       moreWrap.appendChild(moreBtn);
@@ -345,7 +350,7 @@ function renderPersonMaterialsSection(
   }
 
   searchInput.addEventListener("input", () => {
-    showCount = MATERIAL_PAGE_SIZE;
+    state.materialLimit = MATERIAL_PAGE_SIZE;
     refresh();
   });
 

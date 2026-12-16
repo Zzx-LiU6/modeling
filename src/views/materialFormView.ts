@@ -1,5 +1,5 @@
 import { store } from "../store";
-import { navigate } from "../router";
+import { back, bindEditor } from "../navigation";
 import { el, clear } from "../utils/dom";
 import { todayISO } from "../utils/date";
 import { renderLayout } from "../components/layout";
@@ -248,15 +248,14 @@ export function renderMaterialForm(
   ]);
   const cancel = el("button", { type: "button", class: "btn" }, ["取消"]);
   cancel.addEventListener("click", () => {
-    if (editing) navigate(`/materials/${encodeURIComponent(editing.id)}`);
-    else navigate("/materials");
+    if (editing) back(`/materials/${encodeURIComponent(editing.id)}`);
+    else back("/materials");
   });
   buttons.appendChild(submit);
   buttons.appendChild(cancel);
   form.appendChild(buttons);
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
+  bindEditor(form, () => [dateInput.value, sourceInput.value, titleInput.value, contentInput.value, tagInput.value, retained, [...selectedPersonIds].sort()], async () => {
     errorBox.style.display = "none";
     const title = titleInput.value.trim();
     const source = sourceInput.value.trim();
@@ -292,11 +291,11 @@ export function renderMaterialForm(
 
     if (editing) {
       if (!await store.updateMaterial(editing.id, input)) return;
-      navigate(`/materials/${encodeURIComponent(editing.id)}`);
+      return `/materials/${encodeURIComponent(editing.id)}`;
     } else {
       const material = await store.addMaterial(input);
       if (!material) return;
-      navigate(`/materials/${encodeURIComponent(material.id)}`);
+      return `/materials/${encodeURIComponent(material.id)}`;
     }
   });
 

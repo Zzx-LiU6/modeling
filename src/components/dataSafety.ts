@@ -74,6 +74,9 @@ export function mountMessages(app: HTMLElement) {
   const notice = el("div", { role: "status", "aria-atomic": "true" });
   const region = el("div", { class: "data-messages" }, [error, notice]);
   app.before(region);
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--message-height", region.offsetHeight + "px");
+  }).observe(region);
   app.addEventListener("input", () => notice.replaceChildren());
   if (!canWrite()) {
     region.prepend(el("div", { class: "banner banner-error" }, [

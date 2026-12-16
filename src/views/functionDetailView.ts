@@ -28,7 +28,7 @@ export function renderFunctionDetail(
       renderLayout({
         title: "未找到",
         showBack: true,
-        backTo: "/",
+        backTo: "/people",
         content: nf,
       })
     );

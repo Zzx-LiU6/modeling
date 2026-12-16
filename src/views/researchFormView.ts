@@ -1,5 +1,5 @@
 import { store } from "../store";
-import { navigate } from "../router";
+import { back, bindEditor, newMaterialForResearch } from "../navigation";
 import { el, clear } from "../utils/dom";
 import { formatDate } from "../utils/date";
 import {
@@ -36,7 +36,7 @@ export function renderResearchForm(
       renderLayout({
         title: "未找到",
         showBack: true,
-        backTo: "/",
+        backTo: "/research",
         content: nf,
       })
     );
@@ -44,6 +44,7 @@ export function renderResearchForm(
   }
 
   const isEditing = !!editing;
+  const original = JSON.stringify(editing);
   const people = store.getPeople();
 
   if (people.length === 0) {
@@ -247,7 +248,11 @@ export function renderResearchForm(
     { type: "button", class: "btn-link" },
     ["去材料库新建材料 →"]
   );
-  toMaterialsBtn.addEventListener("click", () => navigate("/materials/new"));
+  toMaterialsBtn.addEventListener("click", () => newMaterialForResearch(id => {
+    if (id) selectedMaterialIds.add(id);
+    renderPicker();
+    renderSelectedChips();
+  }));
   pickerActions.appendChild(toMaterialsBtn);
   step2.appendChild(pickerActions);
 
@@ -410,14 +415,14 @@ export function renderResearchForm(
   const cancel = el("button", { type: "button", class: "btn" }, ["取消"]);
   cancel.addEventListener("click", () => {
     if (isEditing) {
-      navigate(`/analysis/${encodeURIComponent(editing!.id)}`);
+      back(`/analysis/${encodeURIComponent(editing!.id)}`);
       return;
     }
     if (presetMaterial)
-      navigate(`/materials/${encodeURIComponent(presetMaterial.id)}`);
+      back(`/materials/${encodeURIComponent(presetMaterial.id)}`);
     else if (presetPerson)
-      navigate(`/person/${encodeURIComponent(presetPerson.id)}`);
-    else navigate("/");
+      back(`/person/${encodeURIComponent(presetPerson.id)}`);
+    else back("/");
   });
   buttons.appendChild(submit);
   buttons.appendChild(cancel);
@@ -590,8 +595,7 @@ export function renderResearchForm(
   rerenderEvidence();
 
   /* 提交 */
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
+  bindEditor(form, () => [fixedSubjectId || subjectSelect?.value, [...selectedMaterialIds].sort(), titleInput.value, excerptInput.value, interpInput.value, traitList, evidenceList], async () => {
     errorBox.style.display = "none";
 
     let subjectPersonId: string | null = null;
@@ -642,6 +646,10 @@ export function renderResearchForm(
 
     try {
       if (isEditing) {
+        if (JSON.stringify(store.getAnalysis(editing!.id)) !== original) {
+          store.setError("原研究已更改，请保留当前输入并核对最新记录。");
+          return;
+        }
         const saved = await store.updateAnalysis(editing!.id, {
           subjectPersonId,
           title,
@@ -652,7 +660,7 @@ export function renderResearchForm(
           evidence: evidenceList,
         });
         if (!saved) return;
-        navigate(`/analysis/${encodeURIComponent(editing!.id)}`);
+        return `/analysis/${encodeURIComponent(editing!.id)}`;
       } else {
         if (subjectPersonId === null) {
           throw new Error("创建研究需要选择研究谁。");
@@ -667,7 +675,7 @@ export function renderResearchForm(
           evidence: evidenceList,
         });
         if (!created) return;
-        navigate(`/analysis/${encodeURIComponent(created.id)}`);
+        return `/analysis/${encodeURIComponent(created.id)}`;
       }
     } catch (err) {
       errorBox.textContent = (err as Error).message;

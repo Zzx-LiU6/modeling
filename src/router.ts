@@ -77,12 +77,4 @@ function parsePath(hash: string): Route {
   return { name: "notFound" };
 }
 
-export function navigate(path: string): void {
-  window.location.hash = path;
-}
-
-export function onRouteChange(handler: (route: Route) => void): () => void {
-  const listener = () => handler(parseHash(window.location.hash));
-  window.addEventListener("hashchange", listener);
-  return () => window.removeEventListener("hashchange", listener);
-}
+export { navigate } from "./navigation";

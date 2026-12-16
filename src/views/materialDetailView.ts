@@ -6,7 +6,6 @@ import { renderLayout } from "../components/layout";
 import { renderAnalysisCard } from "../components/analysisCard";
 import { showModal } from "../components/modal";
 
-const SCROLL_RESTORE_KEY = "cognitive-model:restore-materials-scroll";
 
 export function renderMaterialDetail(
   container: HTMLElement,
@@ -201,10 +200,6 @@ export function renderMaterialDetail(
       title: "材料详情",
       showBack: true,
       backTo: "/materials",
-      onBack: () => {
-        sessionStorage.setItem(SCROLL_RESTORE_KEY, "1");
-        navigate("/materials");
-      },
       content,
     })
   );

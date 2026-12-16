@@ -1,3 +1,4 @@
+import { viewState } from "../navigation";
 import type { Analysis } from "../types/model";
 import { store } from "../store";
 import { navigate } from "../router";
@@ -11,12 +12,11 @@ interface ResearchLibraryState {
   personId: string;
 }
 
-const state: ResearchLibraryState = {
-  query: "",
-  personId: "",
-};
-
 export function renderResearchLibrary(container: HTMLElement): void {
+  const state = viewState<ResearchLibraryState>("list", () => ({
+    query: "",
+    personId: "",
+  }));
   clear(container);
 
   const content = el("div", { class: "view-research-library" });

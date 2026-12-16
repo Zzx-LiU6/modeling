@@ -18,7 +18,7 @@ export function renderResearchDetail(
       renderLayout({
         title: "未找到",
         showBack: true,
-        backTo: "/",
+        backTo: "/research",
         content: nf,
       })
     );
@@ -272,9 +272,7 @@ export function renderResearchDetail(
     renderLayout({
       title: "研究详情",
       showBack: true,
-      backTo: analysis.subjectPersonId
-        ? `/person/${encodeURIComponent(analysis.subjectPersonId)}`
-        : "/",
+      backTo: "/research",
       content,
     })
   );

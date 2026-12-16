@@ -1,3 +1,4 @@
+import { registerInlineEditor, closeInlineEditor } from "../navigation";
 import { el } from "../utils/dom";
 import {
   PERSON_TYPES,
@@ -120,8 +121,7 @@ export function showPersonQuickCreate(
   const actions = el("div", { class: "modal-actions" });
   const cancelBtn = el("button", { class: "btn", type: "button" }, ["取消"]);
   cancelBtn.addEventListener("click", () => {
-    cleanup();
-    onCancel?.();
+    closeInlineEditor();
   });
   actions.appendChild(cancelBtn);
 
@@ -130,13 +130,21 @@ export function showPersonQuickCreate(
     { class: "btn btn-primary", type: "button" },
     ["创建并选中"]
   );
-  confirmBtn.addEventListener("click", async () => {
+  const initialType = typeSelect.value;
+  const unregister = registerInlineEditor({
+    dirty: () => nameInput.value !== "" || typeSelect.value !== initialType,
+    save: create,
+    saving: () => confirmBtn.disabled,
+    close: () => { cleanup(); onCancel?.(); },
+  });
+  async function create(): Promise<boolean> {
+    if (confirmBtn.disabled) return false;
     const name = nameInput.value.trim();
     if (!name) {
       errorBox.textContent = "请输入名称。";
       errorBox.style.display = "block";
       nameInput.focus();
-      return;
+      return false;
     }
     confirmBtn.disabled = true;
     const saved = await onConfirm({
@@ -149,7 +157,9 @@ export function showPersonQuickCreate(
       errorBox.textContent = "人物未保存。可重试或取消，材料草稿会保留。";
       errorBox.style.display = "block";
     }
-  });
+    return saved;
+  }
+  confirmBtn.addEventListener("click", () => void create());
   actions.appendChild(confirmBtn);
   modal.appendChild(actions);
 
@@ -157,6 +167,7 @@ export function showPersonQuickCreate(
   document.body.appendChild(backdrop);
 
   function cleanup() {
+    unregister();
     if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
   }
 
@@ -171,8 +182,7 @@ export function showPersonQuickCreate(
 
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) {
-      cleanup();
-      onCancel?.();
+      closeInlineEditor();
     }
   });
 }

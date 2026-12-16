@@ -1,5 +1,5 @@
 import { store } from "../store";
-import { navigate } from "../router";
+import { back, bindEditor } from "../navigation";
 import { el, clear } from "../utils/dom";
 import { formatDate } from "../utils/date";
 import { renderLayout } from "../components/layout";
@@ -16,7 +16,7 @@ export function renderAddMaterials(
       renderLayout({
         title: "未找到",
         showBack: true,
-        backTo: "/",
+        backTo: "/research",
         content: nf,
       })
     );
@@ -146,28 +146,21 @@ export function renderAddMaterials(
   renderList();
 
   /* 操作 */
+  const form = el("form", { class: "form" });
   const buttons = el("div", { class: "form-actions" });
-  const confirmBtn = el(
-    "button",
-    { type: "button", class: "btn btn-primary" },
-    ["确认添加"]
-  );
-  confirmBtn.addEventListener("click", async () => {
-    if (selected.size === 0) {
-      navigate(`/analysis/${encodeURIComponent(analysisId)}`);
-      return;
-    }
-    if (!await store.addMaterialsToAnalysis(analysisId, Array.from(selected))) return;
-    navigate(`/analysis/${encodeURIComponent(analysisId)}`);
+  const target = `/analysis/${encodeURIComponent(analysisId)}`;
+  const confirmBtn = el("button", { type: "submit", class: "btn btn-primary" }, ["确认添加"]);
+  bindEditor(form, () => [...selected].sort(), async () => {
+    if (selected.size && !await store.addMaterialsToAnalysis(analysisId, [...selected])) return;
+    return target;
   });
   buttons.appendChild(confirmBtn);
 
   const cancelBtn = el("button", { type: "button", class: "btn" }, ["取消"]);
-  cancelBtn.addEventListener("click", () =>
-    navigate(`/analysis/${encodeURIComponent(analysisId)}`)
-  );
+  cancelBtn.addEventListener("click", () => back(target));
   buttons.appendChild(cancelBtn);
-  content.appendChild(buttons);
+  form.append(...Array.from(content.childNodes), buttons);
+  content.append(form);
 
   container.appendChild(
     renderLayout({

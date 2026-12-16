@@ -1,5 +1,6 @@
 import { el } from "../utils/dom";
-import { navigate, parseHash } from "../router";
+import { back } from "../navigation";
+import { parseHash } from "../router";
 
 export interface LayoutHeaderAction {
   label: string;
@@ -13,7 +14,6 @@ export interface LayoutOptions {
   content: HTMLElement;
   showBack?: boolean;
   backTo?: string;
-  onBack?: () => void;
   headerAction?: LayoutHeaderAction;
 }
 
@@ -57,11 +57,7 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
       "← 返回",
     ]);
     backBtn.addEventListener("click", () => {
-      if (options.onBack) {
-        options.onBack();
-        return;
-      }
-      navigate(options.backTo ?? "/");
+      back(options.backTo ?? "/");
     });
     header.appendChild(backBtn);
   }

@@ -3,7 +3,8 @@ import "./styles/layout.css";
 import "./styles/components.css";
 import "./styles/archive.css";
 
-import { parseHash, onRouteChange, navigate, type Route } from "./router";
+import { parseHash, navigate, type Route } from "./router";
+import { redirect, refreshView, startNavigation } from "./navigation";
 import { mountMessages, renderStartup } from "./components/dataSafety";
 import { store } from "./store";
 import { clear } from "./utils/dom";
@@ -36,14 +37,11 @@ function render(route: Route): void {
   clear(app!);
   if (renderStartup(app!)) return;
 
-  /* 默认每次路由切换滚到顶部 */
-  window.scrollTo(0, 0);
-
   /* 旧路由的客户端 redirect */
   const rawHash = window.location.hash.replace(/^#/, "");
   if (route.name === "newResearch" && /^\/person\/[^/]+\/add-analysis(\?|$)/.test(rawHash)) {
     const pid = route.personId;
-    navigate(`/person/${encodeURIComponent(pid)}/new-research`);
+    redirect(`/person/${encodeURIComponent(pid)}/new-research`);
     return;
   }
 
@@ -100,14 +98,13 @@ function render(route: Route): void {
       renderAddMaterials(app!, route.analysisId);
       break;
     case "notFound":
-      navigate("/");
+      redirect("/");
       return;
   }
 }
 
-render(parseHash(window.location.hash));
-onRouteChange((route) => render(route));
-store.subscribe(() => render(parseHash(window.location.hash)));
+startNavigation(app, () => render(parseHash(window.location.hash)));
+store.subscribe(refreshView);
 
 /* 首次访问：无数据且未 onboarded 时弹欢迎 */
 const data = store.getData();
