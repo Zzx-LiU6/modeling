@@ -12,7 +12,7 @@ import {
 } from "../types/enums";
 import { computeFunctionModel } from "../core/calculations";
 import { renderLayout } from "../components/layout";
-import { formatDate } from "../utils/date";
+import { formatDateTime } from "../utils/date";
 import { navigate } from "../router";
 
 export function renderFunctionDetail(
@@ -40,7 +40,7 @@ export function renderFunctionDetail(
 
   const content = el("div", { class: "view-function-detail" });
 
-  const header = el("section", { class: "function-header" });
+  const header = el("section", { class: "function-header archive-panel" });
   header.appendChild(
     el("h2", {}, [`${cogFn} · ${FUNCTION_DESCRIPTIONS[cogFn]}`])
   );
@@ -60,7 +60,9 @@ export function renderFunctionDetail(
   stats.appendChild(statItem("支持权重", String(model.supportWeight)));
   stats.appendChild(statItem("反证权重", String(model.againstWeight)));
   stats.appendChild(statItem("净权重", String(model.netWeight)));
+  stats.appendChild(statItem("支持分", String(model.confidenceScore)));
   header.appendChild(stats);
+  header.append(el("p", { class: "note" }, ["结果来自人工记录的证据，对应当前研究资料。"]));
 
   if (model.overallTendency === "balanced") {
     header.appendChild(
@@ -73,103 +75,37 @@ export function renderFunctionDetail(
   }
   content.appendChild(header);
 
-  const related = personAnalyses
-    .filter((a) => a.evidence.some((e) => e.function === cogFn))
-    .sort((a, b) => {
-      const ma =
-        a.materialIds.length > 0
-          ? store.getMaterial(a.materialIds[0])
-          : undefined;
-      const mb =
-        b.materialIds.length > 0
-          ? store.getMaterial(b.materialIds[0])
-          : undefined;
-      const da = ma?.date ?? a.createdAt;
-      const db = mb?.date ?? b.createdAt;
-      return db.localeCompare(da);
-    });
-
-  const listSection = el("section", { class: "related-observations" });
-  listSection.appendChild(el("h3", {}, [`相关研究（${related.length}）`]));
-
-  if (related.length === 0) {
-    listSection.appendChild(el("p", { class: "empty" }, ["暂无。"]));
-  } else {
-    const ul = el("ul", { class: "related-list" });
-    for (const a of related) {
-      const ev = a.evidence.find((e) => e.function === cogFn)!;
-      const firstMaterialId = a.materialIds[0];
-      const material = firstMaterialId
-        ? store.getMaterial(firstMaterialId)
-        : undefined;
-      const li = el("li", { class: "related-item" });
-
-      const head = el("div", { class: "related-head" });
-      head.appendChild(
-        el("span", { class: "related-date" }, [
-          material ? formatDate(material.date) : "",
-        ])
-      );
-      if (material) {
-        const materialLink = el(
-          "button",
-          { type: "button", class: "btn-link" },
-          [material.title]
-        );
-        materialLink.addEventListener("click", () =>
-          navigate(`/materials/${encodeURIComponent(material.id)}`)
-        );
-        head.appendChild(materialLink);
-        if (a.materialIds.length > 1) {
-          head.appendChild(
-            el("span", { class: "related-more" }, [
-              `等 ${a.materialIds.length} 份材料`,
-            ])
-          );
-        }
-      } else if (a.materialIds.length === 0) {
-        head.appendChild(
-          el("span", { class: "related-more" }, ["（已无引用材料）"])
-        );
-      }
-      li.appendChild(head);
-
-      const titleEl = el("button", {
-        type: "button", class: "btn-link related-title",
-      }, [a.title || "未命名研究"]);
-      titleEl.addEventListener("click", () =>
-        navigate(`/analysis/${encodeURIComponent(a.id)}`)
-      );
-      li.appendChild(titleEl);
-
-      li.appendChild(
-        el("div", { class: `tag tag-${ev.direction}` }, [
-          `${DIRECTION_LABELS[ev.direction]} · 强度 ${ev.strength}（${STRENGTH_LABELS[ev.strength]}）`,
-        ])
-      );
-
-      if (a.excerpt) {
-        li.appendChild(
-          el("blockquote", { class: "analysis-excerpt" }, [a.excerpt])
-        );
-      }
-      if (a.interpretation) {
-        li.appendChild(
-          el("p", { class: "related-content" }, [a.interpretation])
-        );
-      }
-      if (ev.reasoning) {
-        li.appendChild(
-          el("p", { class: "related-reasoning" }, [
-            `判断理由：${ev.reasoning}`,
-          ])
-        );
-      }
-      ul.appendChild(li);
+  const related = personAnalyses.flatMap(study => study.evidence.filter(e => e.function === cogFn)
+    .map(evidence => ({ study, evidence })))
+    .sort((a, b) => Date.parse(b.study.updatedAt) - Date.parse(a.study.updatedAt));
+  const evidenceSections = el("div", { class: "detail-columns function-evidence-columns" });
+  for (const [direction, label] of [["support", "支持证据"], ["against", "反向证据"]] as const) {
+    const group = related.filter(row => row.evidence.direction === direction);
+    const section = el("section", { class: "archive-panel", "aria-label": label }, [
+      el("div", { class: "section-head" }, [el("h3", {}, [label]), el("span", { class: "section-count" }, [String(group.length)])]),
+    ]);
+    if (!group.length) section.append(el("p", { class: "archive-empty" }, ["暂无证据。"]));
+    const list = el("ul", { class: "related-list" });
+    for (const { study, evidence } of group) {
+      const title = el("button", { class: "btn-link related-title", type: "button" }, [study.title || "未命名研究"]);
+      title.onclick = () => navigate(`/analysis/${encodeURIComponent(study.id)}`);
+      const card = el("li", { class: "related-item" }, [
+        title,
+        el("div", { class: `tag tag-${evidence.direction}` }, [
+          `${DIRECTION_LABELS[evidence.direction]} · 强度 ${evidence.strength}（${STRENGTH_LABELS[evidence.strength]}）`,
+        ]),
+        el("p", { class: "related-reasoning" }, [evidence.reasoning ? "判断理由 · " + evidence.reasoning : "未填写判断理由。"]),
+        el("p", { class: "archive-empty" }, [
+          study.materialIds.length ? `${study.materialIds.length} 份关联材料` : "无关联材料",
+          " · 更新于 " + formatDateTime(study.updatedAt),
+        ]),
+      ]);
+      list.append(card);
     }
-    listSection.appendChild(ul);
+    if (group.length) section.append(list);
+    evidenceSections.append(section);
   }
-  content.appendChild(listSection);
+  content.append(evidenceSections);
 
   container.appendChild(
     renderLayout({

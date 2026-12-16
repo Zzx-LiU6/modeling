@@ -1,8 +1,8 @@
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
-import { formatDate, formatDateTime } from "../utils/date";
-import { DIRECTION_LABELS, STRENGTH_LABELS } from "../types/enums";
+import { formatDateTime } from "../utils/date";
+import { DIRECTION_LABELS, STRENGTH_LABELS, FUNCTION_DESCRIPTIONS } from "../types/enums";
 import { renderLayout } from "../components/layout";
 import { showModal } from "../components/modal";
 
@@ -28,7 +28,7 @@ export function renderResearchDetail(
   const content = el("div", { class: "view-research-detail" });
 
   /* 头部 */
-  const head = el("section", { class: "research-detail-head" });
+  const head = el("section", { class: "research-detail-head archive-panel" });
   if (analysis.title) {
     head.appendChild(
       el("h2", { class: "research-detail-title" }, [analysis.title])
@@ -42,6 +42,7 @@ export function renderResearchDetail(
   }
 
   const meta = el("div", { class: "research-detail-meta" });
+  const subject = el("section", { class: "archive-panel detail-side" }, [el("h3", {}, ["研究对象"])]);
   if (analysis.subjectPersonId) {
     const person = store.getPerson(analysis.subjectPersonId);
     const link = el(
@@ -52,9 +53,9 @@ export function renderResearchDetail(
     link.addEventListener("click", () =>
       navigate(`/person/${encodeURIComponent(analysis.subjectPersonId!)}`)
     );
-    meta.appendChild(link);
+    subject.appendChild(link);
   } else {
-    meta.appendChild(
+    subject.appendChild(
       el("span", { class: "rn-subject-missing" }, [
         `原人物：${analysis.subjectLabel}（已删除）`,
       ])
@@ -96,11 +97,14 @@ export function renderResearchDetail(
   actions.appendChild(delBtn);
   head.appendChild(actions);
   content.appendChild(head);
+  const primary = el("div", { class: "detail-stack" });
+  const secondary = el("aside", { class: "detail-stack", "aria-label": "研究对象与理论" }, [subject]);
+  content.append(el("div", { class: "detail-columns" }, [primary, secondary]));
 
   /* 相关材料 */
-  const matSection = el("section", { class: "research-detail-section" });
+  const matSection = el("section", { class: "research-detail-section archive-panel" });
   const matHead = el("div", { class: "section-head" });
-  matHead.appendChild(el("h3", {}, ["相关材料"]));
+  matHead.appendChild(el("h3", {}, ["关联原文"]));
   matHead.appendChild(
     el("span", { class: "section-count" }, [
       String(analysis.materialIds.length),
@@ -150,7 +154,7 @@ export function renderResearchDetail(
       li.appendChild(titleBtn);
 
       const metaRow = el("div", { class: "research-material-meta" });
-      metaRow.appendChild(el("span", {}, [formatDate(m.date)]));
+      metaRow.appendChild(el("span", {}, [m.date]));
       if (m.source) metaRow.appendChild(el("span", {}, [m.source]));
       if (m.tags.length > 0) {
         for (const t of m.tags) {
@@ -168,6 +172,12 @@ export function renderResearchDetail(
         store.removeMaterialFromAnalysis(analysisId, m.id);
       });
       li.appendChild(removeBtn);
+      const preview = el("details", { class: "research-source-preview" }, [
+        el("summary", {}, ["预览原文"]),
+        el("pre", { class: "material-panel-content" }, [m.content]),
+      ]);
+      preview.open = analysis.materialIds.length === 1;
+      li.append(preview);
 
       matList.appendChild(li);
     }
@@ -183,31 +193,32 @@ export function renderResearchDetail(
     navigate(`/analysis/${encodeURIComponent(analysisId)}/add-materials`)
   );
   matSection.appendChild(addMatBtn);
-  content.appendChild(matSection);
+  primary.appendChild(matSection);
 
   /* 引用片段 */
   if (analysis.excerpt) {
-    const sec = el("section", { class: "research-detail-section" });
-    sec.appendChild(el("h3", {}, ["引用片段"]));
+    const sec = el("section", { class: "research-detail-section archive-panel" });
+    sec.appendChild(el("h3", {}, ["摘录"]));
+    sec.append(el("p", { class: "archive-empty" }, ["原文位置未绑定。摘录属于本条研究，未指定出自哪份材料。"]));
     sec.appendChild(
       el("blockquote", { class: "rn-excerpt" }, [analysis.excerpt])
     );
-    content.appendChild(sec);
+    primary.appendChild(sec);
   }
 
   /* 我的观察 */
   if (analysis.interpretation) {
-    const obsSection = el("section", { class: "research-detail-section" });
-    obsSection.appendChild(el("h3", {}, ["我的观察"]));
+    const obsSection = el("section", { class: "research-detail-section archive-panel" });
+    obsSection.appendChild(el("h3", {}, ["我的观察与解释"]));
     obsSection.appendChild(
       el("p", { class: "research-body" }, [analysis.interpretation])
     );
-    content.appendChild(obsSection);
+    primary.appendChild(obsSection);
   }
 
   /* 人物判断 */
   if (analysis.traits.length > 0) {
-    const traitSection = el("section", { class: "research-detail-section" });
+    const traitSection = el("section", { class: "research-detail-section archive-panel" });
     traitSection.appendChild(el("h3", {}, ["人物判断"]));
     const list = el("div", { class: "rn-traits" });
     for (const t of analysis.traits) {
@@ -221,31 +232,26 @@ export function renderResearchDetail(
       list.appendChild(traitEl);
     }
     traitSection.appendChild(list);
-    content.appendChild(traitSection);
+    primary.appendChild(traitSection);
   }
 
-  /* 理论解释 */
-  if (analysis.evidence.length > 0) {
-    const evSection = el("section", { class: "research-detail-section" });
-    evSection.appendChild(el("h3", {}, ["理论解释（荣格八维）"]));
-    const chips = el("div", { class: "rn-evidence" });
-    for (const e of analysis.evidence) {
-      chips.appendChild(
-        el("span", { class: `fn-chip fn-chip-${e.direction}` }, [
-          el("strong", {}, [e.function]),
-          " · ",
-          DIRECTION_LABELS[e.direction],
-          " · ",
-          String(e.strength),
-          "（",
-          STRENGTH_LABELS[e.strength],
-          "）",
-        ])
-      );
+  const theory = el("details", { class: "archive-panel research-theory" }, [el("summary", {}, ["可选理论解释"])]);
+  theory.open = analysis.evidence.length > 0;
+  if (!analysis.evidence.length) theory.append(el("p", { class: "archive-empty" }, ["暂无理论证据。"]));
+  for (const e of analysis.evidence) {
+    const row = el("div", { class: "theory-evidence" }, [
+      el("h4", {}, [`${e.function} · ${FUNCTION_DESCRIPTIONS[e.function]}`]),
+      el("span", { class: `fn-chip fn-chip-${e.direction}` },
+        [`${DIRECTION_LABELS[e.direction]} · ${e.strength}（${STRENGTH_LABELS[e.strength]}）`]),
+      el("p", { class: "related-reasoning" }, [e.reasoning || "未填写判断理由。"]),
+    ]);
+    if (analysis.subjectPersonId) {
+      row.append(el("a", { class: "detail-link", href: `#/person/${encodeURIComponent(analysis.subjectPersonId)}/function/${e.function}` },
+        ["查看功能详情"]));
     }
-    evSection.appendChild(chips);
-    content.appendChild(evSection);
+    theory.append(row);
   }
+  secondary.append(theory);
 
   /* 空状态提示：完全没有内容时，给一句柔和的引导 */
   const hasAnyContent =
@@ -254,7 +260,7 @@ export function renderResearchDetail(
     analysis.traits.length > 0 ||
     analysis.evidence.length > 0;
   if (!hasAnyContent) {
-    content.appendChild(
+    primary.appendChild(
       el("p", { class: "research-detail-hint" }, [
         "这是你先把材料放在一起的记录。之后可以随时点「编辑研究」补充想法、观察或判断。",
       ])

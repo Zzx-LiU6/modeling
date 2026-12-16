@@ -119,7 +119,7 @@ class Flows(unittest.TestCase):
         d = sample()
         d['materials'] = [dict(d['materials'][0], id=str(i), title='记录'+str(i)) for i in range(50)]
         p = self.page(d, '/materials')
-        p.locator('input[type=search]').fill('记录')
+        p.locator('.catalog-toolbar input[type=search]').fill('记录')
         p.locator('.pager-btn').get_by_text('2', exact=True).click()
         item = p.locator('.material-card-inner').nth(8)
         item.scroll_into_view_if_needed()
@@ -127,10 +127,10 @@ class Flows(unittest.TestCase):
         self.assertGreater(y, 0)
         item.click()
         p.get_by_role('navigation').get_by_role('link', name='材料库').click()
-        expect(p.locator('input[type=search]')).to_have_value('')
+        expect(p.locator('.catalog-toolbar input[type=search]')).to_have_value('')
         p.go_back()
         click(p, '← 返回')
-        expect(p.locator('input[type=search]')).to_have_value('记录')
+        expect(p.locator('.catalog-toolbar input[type=search]')).to_have_value('记录')
         expect(p.locator('.pager-btn.active')).to_have_text('2')
         self.assertLessEqual(abs(p.evaluate('scrollY')-y), 2)
 
@@ -267,6 +267,190 @@ class Flows(unittest.TestCase):
         expect(p.locator('.person-chip.active')).to_have_text('新人物')
         expect(p.locator('#mat-title')).to_have_value('材料草稿')
         self.assertEqual(json.loads(raw(p))['materials'], [])
+
+    def test_r3_people_sort_and_search(self):
+        d = sample()
+        base = d['people'][0]
+        d['people'] = [
+            dict(base, id='p', name='Zhou', pinned=True),
+            dict(base, id='p2', name='An', mbti='INTJ', createdAt='2024-01-01T12:00:00Z'),
+            dict(base, id='p3', name='Bo', createdAt='2026-01-01T12:00:00Z'),
+        ]
+        for m in d['materials']:
+            m['personIds'].append('p2')
+        d['analyses'] = [dict(id=str(n), subjectPersonId='p3', subjectLabel='Bo', title='记录',
+                              materialIds=['m1'], traits=[], evidence=[], **STAMP) for n in range(2)]
+        p = self.page(d, '/people')
+        original = raw(p)
+        sort = p.get_by_role('combobox', name='排序')
+        titles = p.locator('.person-card-title')
+        for label, sequence in [
+            ('最近研究活动', ['Zhou', 'Bo', 'An']), ('最近创建', ['Zhou', 'Bo', 'An']),
+            ('最早创建', ['Zhou', 'An', 'Bo']), ('姓名 A–Z（拼音）', ['Zhou', 'An', 'Bo']),
+            ('姓名 Z–A（拼音）', ['Zhou', 'Bo', 'An']), ('关联材料数 · 从多到少', ['Zhou', 'An', 'Bo']),
+            ('研究数量 · 从多到少', ['Zhou', 'Bo', 'An']),
+        ]:
+            sort.select_option(label=label)
+            expect(titles).to_have_text(sequence)
+        p.get_by_role('searchbox', name='搜索人物', exact=True).fill('intj')
+        expect(titles).to_have_text('An')
+        click(p, '清空筛选')
+        p.locator('.person-card-main').first.click()
+        click(p, '← 返回')
+        expect(sort.locator('option:checked')).to_have_text('研究数量 · 从多到少')
+        self.assertEqual(raw(p), original)
+        p.locator('.person-card-main').filter(has_text='Bo').click()
+        click(p, '置顶')
+        expect(p.get_by_role('button', name='取消置顶')).to_have_attribute('aria-pressed', 'true')
+        click(p, '← 返回')
+        expect(titles).to_have_text(['Bo', 'Zhou', 'An'])
+
+    def test_r3_material_filters_with_many_options(self):
+        d = sample()
+        d['people'].append(dict(d['people'][0], id='p2', name='周予安'))
+        m = d['materials'][0]
+        d['materials'] = [
+            dict(m, id='a', title='双人双标签', tags=['复盘', '访谈', '唯一稀有'], personIds=['p', 'p2']),
+            dict(m, id='b', title='只有一人', tags=['复盘', '访谈']),
+            dict(m, id='c', title='只有一标签', tags=['复盘'], personIds=['p', 'p2']),
+        ] + [dict(m, id='bulk'+str(i), title='归档'+str(i), tags=['批量标签'+str(i)] +
+                  (['复盘', '访谈'] if i < 10 else [])) for i in range(160)]
+        p = self.page(d, '/materials')
+        original = raw(p)
+        p.locator('.catalog-filters summary').click()
+        people = p.locator('[data-filter=people]')
+        people.get_by_role('button', name='小林', exact=True).click()
+        people.get_by_role('button', name='周予安', exact=True).click()
+        expect(p.locator('.material-card-title')).to_have_text(['双人双标签', '只有一标签'])
+        tags = p.locator('[data-filter=tags]')
+        expect(tags.locator('.filter-chip')).to_have_count(8)
+        expect(tags.locator('.filter-chip').first).to_have_text('复盘 · 13')
+        tags.get_by_role('button', name='复盘 · 13').click()
+        tags.get_by_role('button', name='访谈 · 12').click()
+        expect(p.locator('.material-card-title')).to_have_text('双人双标签')
+        for n in [16, 24, 32]:
+            tags.get_by_role('button', name='显示更多', exact=True).click()
+            expect(tags.locator('.filter-chip')).to_have_count(n)
+        tags.get_by_role('button', name='下一组选项').click()
+        expect(tags.locator('.filter-chip')).to_have_count(8)
+        tags.get_by_role('searchbox', name='搜索标签', exact=True).fill('唯一稀有')
+        tags.get_by_role('button', name='唯一稀有 · 1').click()
+        expect(p.locator('.catalog-selected button')).to_have_count(5)
+        p.locator('.catalog-filters summary').click()
+        expect(p.locator('.catalog-selected button')).to_have_count(5)
+        p.get_by_role('combobox', name='排序').select_option(label='最近更新')
+        p.get_by_role('searchbox', name='搜索标题、正文、来源、人物或标签').fill('周予安')
+        p.locator('.material-card-inner').click()
+        click(p, '← 返回')
+        expect(p.locator('.catalog-selected button')).to_have_count(5)
+        expect(p.locator('.catalog-toolbar input')).to_have_value('周予安')
+        expect(p.locator('.catalog-toolbar option:checked')).to_have_text('最近更新')
+        self.assertEqual(raw(p), original)
+
+    def test_r3_research_filters_same_evidence_and_stale_subject(self):
+        d = sample()
+        base = dict(subjectPersonId='p', subjectLabel='小林', materialIds=['m1'], traits=[], **STAMP)
+        d['analyses'] = [
+            dict(base, id='cross', title='交叉证据', evidence=[
+                dict(function='Ti', direction='against', strength=3),
+                dict(function='Ne', direction='support', strength=4)]),
+            dict(base, id='match', evidence=[dict(function='Ti', direction='support', strength=4, reasoning='检索理由')]),
+        ]
+        p = self.page(d, '/research')
+        original = raw(p)
+        p.locator('.catalog-filters summary').click()
+        p.locator('[data-filter=person] button').click()
+        expect(p.get_by_role('button', name='清空筛选')).to_be_visible()
+        p.locator('[data-filter=function]').get_by_role('button', name='Ti ·', exact=False).click()
+        p.locator('[data-filter=direction]').get_by_role('button', name='支持', exact=True).click()
+        expect(p.locator('.rl-card-title')).to_have_text('未命名研究')
+        for query in ('检索理由', '未命名研究'):
+            p.locator('.catalog-toolbar input').fill(query)
+            expect(p.locator('.rl-card-title')).to_have_text('未命名研究')
+        p.locator('.rl-card-inner').click()
+        expect(p).to_have_url(self.url + '#/analysis/match')
+        self.assertEqual(raw(p), original)
+        p.locator('.rn-subject-link').click()
+        click(p, '删除人物')
+        p.locator('.modal .btn-danger').click()
+        expect(p).to_have_url(self.url + '#/people')
+        p.evaluate('history.go(-3)')
+        expect(p).to_have_url(self.url + '#/research')
+        expect(p.locator('.catalog-selected button')).to_have_count(2)
+        expect(p.locator('.rl-card-title')).to_have_text('未命名研究')
+        expect(p.locator('[data-filter=person] button')).to_have_text('未绑定人物')
+
+    def test_r3_detail_views_five_widths(self):
+        d = sample()
+        d['people'][0].update(name='林知遥'+'A'*120, description='资料说明'+'B'*145)
+        original_text = ' 首行\n\n  第二行\r\n' + 'LongBody'*150 + '\n结尾'
+        d['materials'][0].update(title='工作日志'+'P'*120, source='月度交流',
+                                 content=original_text, tags=['标签'+'T'*150])
+        base = dict(subjectPersonId='p', subjectLabel=d['people'][0]['name'], materialIds=['m1','m2'],
+                    traits=[dict(name='可追溯判断', description='内容'+'N'*140)], **STAMP)
+        d['analyses'] = [
+            dict(base, id='support', title='来源研究'+'R'*140, excerpt='记录片段', interpretation='分析\n解释',
+                 evidence=[dict(function='Ti', direction='support', strength=4, reasoning='支持理由'+'S'*140)]),
+            dict(base, id='against', evidence=[dict(function='Ti', direction='against', strength=4, reasoning='反向理由')]),
+        ]
+        p = self.page(d, '/person/p')
+        original = raw(p)
+        for width in [320,390,820,1024,1440]:
+            p.set_viewport_size(dict(width=width,height=820))
+            for route in ['people','materials','research','person/p','materials/m1','analysis/support','person/p/function/Ti']:
+                with self.subTest(width=width,route=route):
+                    p.goto(self.url+'#/'+route)
+                    self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), width)
+                    if route == 'materials':
+                        p.locator('.catalog-filters summary').click()
+                        self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), width)
+            p.goto(self.url+'#/materials/m1')
+            click(p, '专注阅读')
+            expect(p.locator('.reading-aside')).to_be_hidden()
+            self.assertEqual(p.locator('.material-original pre').text_content(), original_text)
+            self.assertEqual(p.locator('.material-original pre').evaluate('e=>getComputedStyle(e).whiteSpace'), 'pre-wrap')
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'), width)
+            click(p, '退出专注')
+            expect(p.locator('.reading-aside')).to_be_visible()
+        p.goto(self.url+'#/person/p/function/Ti')
+        expect(p.get_by_role('region', name='支持证据')).to_contain_text('支持理由')
+        expect(p.get_by_role('region', name='反向证据')).to_contain_text('反向理由')
+        expect(p.locator('.function-stats .stat-value').nth(7)).to_have_text('0')
+        click(p, '未命名研究')
+        p.goto(self.url+'#/person/p')
+        p.locator('.trait-entry-source a').first.click()
+        expect(p).to_have_url(self.url+'#/analysis/support')
+        expect(p.get_by_text('原文位置未绑定', exact=False)).to_be_visible()
+        self.assertEqual(raw(p), original)
+
+    def test_r3_calendar_and_timestamp_sorting(self):
+        d = sample()
+        d['materials'][0].update(date='2026-04-04', createdAt='2024-01-01T10:00:00Z', updatedAt='2026-05-01T10:00:00Z')
+        d['materials'][1].update(date='2026-04-03', createdAt='2025-01-01T10:00:00Z', updatedAt='2025-05-01T10:00:00Z')
+        d['analyses'] = [
+            dict(id='r1', title='旧记录新修订', subjectPersonId='p', subjectLabel='小林',
+                 materialIds=['m1'], traits=[], evidence=[], createdAt='2024-02-01T10:00:00Z',
+                 updatedAt='2026-05-01T10:00:00Z'),
+            dict(id='r2', title='新记录', subjectPersonId='p', subjectLabel='小林',
+                 materialIds=['m2'], traits=[], evidence=[], createdAt='2025-01-01T10:00:00Z',
+                 updatedAt='2025-05-01T10:00:00Z'),
+        ]
+        p = self.page(d,'/materials')
+        original = raw(p)
+        sort = p.get_by_role('combobox', name='排序')
+        expect(p.locator('.material-card-title')).to_have_text(['m1','m2'])
+        sort.select_option(label='创建时间 · 最新优先')
+        expect(p.locator('.material-card-title')).to_have_text(['m2','m1'])
+        expect(p.locator('.material-card-meta').first).to_contain_text('创建 · 2025-01-01')
+        p.locator('.catalog-filters summary').click()
+        p.get_by_label('发生日期从').fill('2026-04-04')
+        expect(p.locator('.material-card-title')).to_have_text('m1')
+        p.goto(self.url+'#/research')
+        expect(p.locator('.rl-card-title')).to_have_text(['旧记录新修订','新记录'])
+        p.get_by_role('combobox',name='排序').select_option(label='创建时间 · 最新优先')
+        expect(p.locator('.rl-card-title')).to_have_text(['新记录','旧记录新修订'])
+        expect(p.locator('.rl-card-footer').first).to_contain_text('创建 · 2025-01-01')
+        self.assertEqual(raw(p), original)
 
     def test_workspace_layout(self):
         d = sample()

@@ -1,11 +1,10 @@
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
-import { formatDate } from "../utils/date";
+import { viewState } from "../navigation";
 import { renderLayout } from "../components/layout";
 import { renderAnalysisCard } from "../components/analysisCard";
 import { showModal } from "../components/modal";
-
 
 export function renderMaterialDetail(
   container: HTMLElement,
@@ -29,31 +28,12 @@ export function renderMaterialDetail(
   const analyses = store.getAnalysesForMaterial(materialId);
   const relatedPeople = store.getPersonsForMaterial(materialId);
 
-  const content = el("div", { class: "view-material-detail" });
+  const state = viewState("reading", () => ({ focused: false }));
+  const content = el("div", { class: "view-material-detail", "data-focused": String(state.focused) });
 
   /* ------- 页头 ------- */
   const head = el("section", { class: "material-head" });
   head.appendChild(el("h2", { class: "material-title" }, [material.title]));
-
-  const meta = el("div", { class: "material-meta" });
-  meta.appendChild(el("span", {}, [formatDate(material.date)]));
-  meta.appendChild(el("span", {}, [material.source || "（无来源）"]));
-  meta.appendChild(el("span", {}, [`被 ${analyses.length} 条研究引用`]));
-  head.appendChild(meta);
-
-  if (material.tags.length > 0) {
-    const tagsWrap = el("div", { class: "material-head-tags" });
-    for (const t of material.tags) {
-      tagsWrap.appendChild(el("span", { class: "tag-chip" }, [t]));
-    }
-    head.appendChild(tagsWrap);
-  }
-
-  head.appendChild(
-    el("p", { class: "material-head-note" }, [
-      "同一份材料可以被多条研究引用，用于理解不同的人或不同的主题。",
-    ])
-  );
 
   const actions = el("div", { class: "material-actions" });
   const addBtn = el(
@@ -100,79 +80,28 @@ export function renderMaterialDetail(
   head.appendChild(actions);
   content.appendChild(head);
 
-  /* ------- 相关人物 ------- */
-  const personSection = el("section", { class: "material-persons" });
-  const personHead = el("div", { class: "section-head" });
-  personHead.appendChild(el("h3", {}, ["相关人物"]));
-  personHead.appendChild(
-    el("span", { class: "section-count" }, [String(relatedPeople.length)])
-  );
-  personSection.appendChild(personHead);
-
-  if (relatedPeople.length === 0) {
-    personSection.appendChild(
-      el("p", { class: "empty" }, [
-        "这份材料还没有关联任何人物。点「编辑材料」可以添加。",
-      ])
-    );
-  } else {
-    const chips = el("div", { class: "person-chip-list" });
-    for (const p of relatedPeople) {
-      const chip = el(
-        "button",
-        { type: "button", class: "person-chip active clickable" },
-        [p.name]
-      );
-      chip.addEventListener("click", () =>
-        navigate(`/person/${encodeURIComponent(p.id)}`)
-      );
-      chips.appendChild(chip);
-    }
-    personSection.appendChild(chips);
+  const index = el("section", { class: "archive-panel" }, [el("h3", {}, ["材料索引"])]);
+  const facts = el("dl", { class: "detail-facts" }, [
+    el("dt", {}, ["来源"]), el("dd", {}, [material.source || "未填写"]),
+    el("dt", {}, ["发生日期"]), el("dd", {}, [el("time", { datetime: material.date }, [material.date])]),
+  ]);
+  const people = el("dd", { class: "detail-chips" });
+  for (const person of relatedPeople) {
+    people.append(el("a", { class: "detail-link", href: `#/person/${encodeURIComponent(person.id)}` }, [person.name]));
   }
-  content.appendChild(personSection);
+  if (!people.childElementCount) people.textContent = "未关联人物";
+  const tags = el("dd", { class: "detail-chips" }, material.tags.map(tag => el("span", { class: "tag-chip" }, [tag])));
+  if (!tags.childElementCount) tags.textContent = "暂无标签";
+  facts.append(el("dt", {}, ["相关人物"]), people, el("dt", {}, ["标签"]), tags);
+  index.append(facts);
 
-  /* ------- 原始材料 ------- */
-  const panel = el("section", { class: "material-panel" });
-  panel.appendChild(
-    el("div", { class: "material-panel-label" }, ["原始材料"])
-  );
-  panel.appendChild(
-    el("p", { class: "material-panel-note" }, [
-      "保留原始材料，不等于已经形成结论。研究和人物判断会单独记录在下面。",
-    ])
-  );
-
-  const contentWrap = el("div", {
-    class: "material-content-wrap collapsed",
-  });
-  contentWrap.appendChild(
-    el("pre", { class: "material-panel-content" }, [material.content])
-  );
-  panel.appendChild(contentWrap);
-
-  content.appendChild(panel);
-
-  /* 内容长时才显示"展开全文" */
-  requestAnimationFrame(() => {
-    if (contentWrap.scrollHeight > contentWrap.clientHeight + 4) {
-      const expandBtn = el(
-        "button",
-        { class: "material-expand-btn", type: "button" },
-        ["展开全文"]
-      );
-      expandBtn.addEventListener("click", () => {
-        contentWrap.classList.remove("collapsed");
-        expandBtn.remove();
-      });
-      panel.appendChild(expandBtn);
-    } else {
-      contentWrap.classList.remove("collapsed");
-    }
-  });
+  const panel = el("article", { class: "archive-panel material-original" }, [
+    el("h3", {}, ["原始记录"]),
+    el("pre", { class: "material-panel-content" }, [material.content]),
+  ]);
 
   /* ------- 引用这份材料的研究 ------- */
-  const analysisSection = el("section", { class: "material-analyses" });
+  const analysisSection = el("section", { class: "material-analyses archive-panel" });
   const sectionHead = el("div", { class: "section-head" });
   sectionHead.appendChild(el("h3", {}, ["引用这份材料的研究"]));
   sectionHead.appendChild(
@@ -193,14 +122,23 @@ export function renderMaterialDetail(
       );
     }
   }
-  content.appendChild(analysisSection);
-
-  container.appendChild(
-    renderLayout({
-      title: "材料详情",
-      showBack: true,
-      backTo: "/materials",
-      content,
-    })
-  );
+  const aside = el("aside", { class: "detail-stack reading-aside", "aria-label": "材料索引与引用" }, [index, analysisSection]);
+  content.append(el("div", { class: "detail-columns" }, [panel, aside]));
+  const label = () => state.focused ? "退出专注" : "专注阅读";
+  const layout = renderLayout({
+    title: "材料详情",
+    showBack: true,
+    backTo: "/materials",
+    content,
+    headerAction: {
+      label: label(),
+      onClick: () => {
+        state.focused = !state.focused;
+        content.dataset.focused = String(state.focused);
+        readingButton.textContent = readingButton.title = label();
+      },
+    },
+  });
+  const readingButton = layout.querySelector<HTMLButtonElement>(".app-header .btn-primary")!;
+  container.append(layout);
 }

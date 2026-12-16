@@ -5,17 +5,25 @@ import { formatDateTime } from "../utils/date";
 import { store } from "../store";
 import { navigate } from "../router";
 
-export function renderPersonCard(person: Person): HTMLElement {
-  const materials = store.getMaterialsForPerson(person.id);
-  const analyses = store.getAnalysesForPerson(person.id);
+export interface PersonCardCounts {
+  materials: number;
+  studies: number;
+  traits: number;
+  evidence: number;
+}
 
-  let traitCount = 0;
-  let evidenceCount = 0;
-  for (const a of analyses) {
-    traitCount += a.traits.length;
-    evidenceCount += a.evidence.length;
-  }
+function readCounts(id: string): PersonCardCounts {
+  const studies = store.getAnalysesForPerson(id);
+  return {
+    materials: store.getMaterialsForPerson(id).length,
+    studies: studies.length,
+    traits: studies.reduce((total, a) => total + a.traits.length, 0),
+    evidence: studies.reduce((total, a) => total + a.evidence.length, 0),
+  };
+}
 
+export function renderPersonCard(person: Person, counts = readCounts(person.id),
+                                 date = `更新于 ${formatDateTime(person.updatedAt)}`): HTMLElement {
   const li = el("li", { class: "person-card" });
   const card = el("div", { class: "person-card-inner" });
 
@@ -34,6 +42,8 @@ export function renderPersonCard(person: Person): HTMLElement {
       class: `person-pin-btn ${person.pinned ? "active" : ""}`,
       type: "button",
       title: person.pinned ? "取消置顶" : "置顶",
+      "aria-label": person.pinned ? "取消置顶" : "置顶",
+      "aria-pressed": String(!!person.pinned),
     },
     [person.pinned ? "📌" : "📍"]
   );
@@ -49,12 +59,12 @@ export function renderPersonCard(person: Person): HTMLElement {
 
   const metaParts: string[] = [
     PERSON_TYPE_LABELS[person.type],
-    `材料 ${materials.length} 份`,
-    `研究 ${analyses.length} 条`,
+    `材料 ${counts.materials} 份`,
+    `研究 ${counts.studies} 条`,
   ];
-  if (traitCount > 0) metaParts.push(`人物判断 ${traitCount} 条`);
-  if (evidenceCount > 0) metaParts.push(`八维证据 ${evidenceCount} 条`);
-  metaParts.push(`更新于 ${formatDateTime(person.updatedAt)}`);
+  if (counts.traits > 0) metaParts.push(`人物判断 ${counts.traits} 条`);
+  if (counts.evidence > 0) metaParts.push(`八维证据 ${counts.evidence} 条`);
+  if (date) metaParts.push(date);
 
   mainBtn.appendChild(el("div", { class: "person-card-meta" }, metaParts.map(part => el("span", {}, [part]))));
 

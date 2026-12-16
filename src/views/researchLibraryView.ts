@@ -1,148 +1,51 @@
-import { viewState } from "../navigation";
 import type { Analysis } from "../types/model";
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
-import { formatDateTime } from "../utils/date";
-import { DIRECTION_LABELS } from "../types/enums";
+import { COGNITIVE_FUNCTIONS, DIRECTION_LABELS, FUNCTION_DESCRIPTIONS } from "../types/enums";
 import { renderLayout } from "../components/layout";
-
-interface ResearchLibraryState {
-  query: string;
-  personId: string;
-}
+import { renderLibrary, type Option } from "../components/library";
+import { formatDate } from "../utils/date";
+import { byName, recordSorts } from "../utils/librarySort";
 
 export function renderResearchLibrary(container: HTMLElement): void {
-  const state = viewState<ResearchLibraryState>("list", () => ({
-    query: "",
-    personId: "",
-  }));
   clear(container);
-
-  const content = el("div", { class: "view-research-library" });
-
-  /* 搜索 */
-  const searchRow = el("div", { class: "library-search" });
-  const searchInput = el("input", {
-    type: "search",
-    class: "search-input",
-    placeholder: "搜索标题、人物、观察、判断…",
-  }) as HTMLInputElement;
-  searchInput.value = state.query;
-  searchInput.addEventListener("input", () => {
-    state.query = searchInput.value;
-    refresh();
+  const data = store.getData();
+  const people: Option[] = data.people.map(person => [person.id, person.name]);
+  people.sort((a,b) => byName.compare(a[1], b[1]));
+  if (data.analyses.some(study => study.subjectPersonId === null)) people.push(["", "未绑定人物"]);
+  const functions = new Set(data.analyses.flatMap(study => study.evidence.map(e => e.function)));
+  const directions = new Set(data.analyses.flatMap(study => study.evidence.map(e => e.direction)));
+  const content = renderLibrary<Analysis>({
+    items: data.analyses, searchLabel: "搜索标题、研究对象、摘录、观察或证据",
+    sort: recordSorts<Analysis>(),
+    filters: [
+      { key: "person", label: "研究对象", options: people },
+      { key: "function", label: "认知功能", options: COGNITIVE_FUNCTIONS.filter(fn => functions.has(fn))
+        .map(fn => [fn, `${fn} · ${FUNCTION_DESCRIPTIONS[fn]}`]) },
+      { key: "direction", label: "证据方向", options: [...directions].map(dir => [dir, DIRECTION_LABELS[dir]]),
+        note: "功能和方向须匹配同一条证据。" },
+      { key: "theory", label: "理论使用", options: [["yes", "使用理论"], ["no", "未使用理论"]] },
+      { key: "sources", label: "来源状态", options: [["yes", "有关联来源"], ["no", "无关联来源"]] },
+    ],
+    date: { label: "创建日期", value: row => formatDate(row.createdAt) },
+    search: row => [
+      row.title || "未命名研究", row.subjectLabel, row.excerpt, row.interpretation,
+      ...row.traits.flatMap(trait => [trait.name, trait.description]),
+      ...row.evidence.flatMap(e => [e.function, FUNCTION_DESCRIPTIONS[e.function], DIRECTION_LABELS[e.direction], e.reasoning]),
+    ],
+    matches: (row, selected) => selected.any("person", row.subjectPersonId ?? "")
+      && selected.any("theory", row.evidence.length ? "yes" : "no")
+      && selected.any("sources", row.materialIds.length ? "yes" : "no")
+      && ((!selected.has("function") && !selected.has("direction"))
+        || row.evidence.some(e => selected.any("function", e.function) && selected.any("direction", e.direction))),
+    card: renderResearchCard, listClass: "rl-list", unit: "条研究",
+    empty: "还没有研究。可从人物或材料详情开始。",
   });
-  searchRow.appendChild(searchInput);
-  content.appendChild(searchRow);
-
-  /* 人物筛选 */
-  const people = store.getPeople();
-  const filterRow = el("div", { class: "library-filters" });
-  const personSelect = el("select", {
-    class: "filter-select",
-  }) as HTMLSelectElement;
-  personSelect.appendChild(el("option", { value: "" }, ["全部人物"]));
-  for (const p of people) {
-    const opt = el("option", { value: p.id }, [p.name]);
-    if (state.personId === p.id) opt.selected = true;
-    personSelect.appendChild(opt);
-  }
-  personSelect.addEventListener("change", () => {
-    state.personId = personSelect.value;
-    refresh();
-  });
-  filterRow.appendChild(personSelect);
-
-  if (state.personId || state.query) {
-    const clearBtn = el("button", { class: "btn-link", type: "button" }, [
-      "清空筛选",
-    ]);
-    clearBtn.addEventListener("click", () => {
-      state.query = "";
-      state.personId = "";
-      searchInput.value = "";
-      personSelect.value = "";
-      refresh();
-    });
-    filterRow.appendChild(clearBtn);
-  }
-  content.appendChild(filterRow);
-
-  /* 结果区 */
-  const summaryWrap = el("div", { class: "rl-summary-wrap" });
-  content.appendChild(summaryWrap);
-  const listWrap = el("div", { class: "rl-list-wrap" });
-  content.appendChild(listWrap);
-
-  container.appendChild(
-    renderLayout({
-      title: "研究",
-      showBack: true,
-      backTo: "/",
-      content,
-    })
-  );
-
-  refresh();
-
-  function refresh(): void {
-    const all = store.getData().analyses;
-
-    const q = state.query.trim().toLowerCase();
-    const filtered = all.filter((a) => {
-      if (state.personId && a.subjectPersonId !== state.personId) return false;
-      if (!q) return true;
-      const haystack = [
-        a.title ?? "",
-        a.subjectLabel,
-        a.excerpt ?? "",
-        a.interpretation ?? "",
-        ...a.traits.map((t) => `${t.name} ${t.description ?? ""}`),
-      ]
-        .join("\n")
-        .toLowerCase();
-      return haystack.includes(q);
-    });
-
-    filtered.sort(
-      (a, b) =>
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-    );
-
-    clear(summaryWrap);
-    const summary = el("div", { class: "library-summary" });
-    summary.appendChild(el("span", {}, [`共 ${filtered.length} 条研究`]));
-    if (filtered.length !== all.length) {
-      summary.appendChild(
-        el("span", { class: "library-summary-note" }, [
-          `（全部 ${all.length} 条）`,
-        ])
-      );
-    }
-    summaryWrap.appendChild(summary);
-
-    clear(listWrap);
-    if (filtered.length === 0) {
-      listWrap.appendChild(
-        el("div", { class: "empty-soft" }, [
-          all.length === 0
-            ? "还没有任何研究。可以从某个人的页面点「开始一次研究」开始。"
-            : "没有匹配的研究。",
-        ])
-      );
-      return;
-    }
-
-    const ul = el("ul", { class: "rl-list" });
-    for (const a of filtered) {
-      ul.appendChild(renderResearchCard(a));
-    }
-    listWrap.appendChild(ul);
-  }
+  container.append(renderLayout({ title: "研究库", showBack: true, backTo: "/", content }));
 }
 
-function renderResearchCard(a: Analysis): HTMLElement {
+function renderResearchCard(a: Analysis, date: string): HTMLElement {
   const li = el("li", { class: "rl-card" });
   const btn = el("button", { class: "rl-card-inner", type: "button" });
   btn.addEventListener("click", () =>
@@ -169,7 +72,7 @@ function renderResearchCard(a: Analysis): HTMLElement {
   }
   const matCount = a.materialIds.length;
   metaParts.push(matCount === 0 ? "无引用材料" : `${matCount} 份材料`);
-  btn.appendChild(el("div", { class: "rl-card-meta" }, metaParts));
+  btn.appendChild(el("div", { class: "rl-card-meta" }, metaParts.map(part => el("span", {}, [part]))));
 
   /* 观察 / 引用预览 */
   const text = a.interpretation || a.excerpt;
@@ -203,7 +106,7 @@ function renderResearchCard(a: Analysis): HTMLElement {
   /* 时间 */
   btn.appendChild(
     el("div", { class: "rl-card-footer" }, [
-      `更新于 ${formatDateTime(a.updatedAt)}`,
+      date,
     ])
   );
 

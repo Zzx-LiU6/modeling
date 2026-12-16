@@ -11,7 +11,6 @@ import {
 import { renderLayout } from "../components/layout";
 import { renderFunctionModel } from "../components/functionModel";
 import {
-  renderAnalysisCard,
   renderCompactAnalysisCard,
 } from "../components/analysisCard";
 import { showModal } from "../components/modal";
@@ -22,7 +21,7 @@ const MATERIAL_PAGE_SIZE = 12;
 
 function personViewState() {
   return viewState("person", () => ({
-    researchLimit: RESEARCH_PAGE_SIZE, materialLimit: MATERIAL_PAGE_SIZE, query: "", theory: false,
+    researchLimit: RESEARCH_PAGE_SIZE, materialLimit: MATERIAL_PAGE_SIZE, query: "", tab: 0,
   }));
 }
 
@@ -57,25 +56,19 @@ export function renderPersonDetail(
   const content = el("div", { class: "view-person-detail" });
 
   /* ------- 人物信息 ------- */
-  const info = el("section", { class: "person-info" });
+  const info = el("section", { class: "person-info archive-panel" });
   const nameRow = el("div", { class: "person-name-row" });
   nameRow.appendChild(el("h2", { class: "person-name" }, [person.name]));
-  nameRow.appendChild(
-    el("span", { class: "person-subtitle" }, ["人物研究档案"])
-  );
-  info.appendChild(nameRow);
-
-  const quickMetaParts: string[] = [PERSON_TYPE_LABELS[person.type]];
-  if (person.mbti) quickMetaParts.push(person.mbti);
-  if (person.gender) quickMetaParts.push(person.gender);
-  if (person.birthday) quickMetaParts.push(person.birthday);
-  info.appendChild(el("div", { class: "person-meta" }, quickMetaParts));
+  const avatar = el("span", { class: "archive-avatar", "aria-hidden": "true" }, [Array.from(person.name)[0] ?? ""]);
+  nameRow.prepend(avatar);
+  info.append(nameRow, el("div", { class: "person-meta" }, [PERSON_TYPE_LABELS[person.type]]));
 
   const infoActions = el("div", { class: "info-actions" });
 
-  const toMaterialsBtn = el("button", { class: "btn" }, ["材料库"]);
-  toMaterialsBtn.addEventListener("click", () => navigate("/materials"));
-  infoActions.appendChild(toMaterialsBtn);
+  const pin = el("button", { class: "btn", type: "button", "aria-pressed": String(!!person.pinned) },
+    [person.pinned ? "取消置顶" : "置顶"]);
+  pin.onclick = () => { void store.togglePersonPin(personId); };
+  infoActions.append(pin);
 
   const editBtn = el("button", { class: "btn" }, ["编辑人物"]);
   editBtn.addEventListener("click", () =>
@@ -134,9 +127,8 @@ export function renderPersonDetail(
     person.birthday ||
     person.mbti ||
     person.gender;
+  const basicSection = el("section", { class: "person-basic archive-panel" }, [el("h3", {}, ["基础资料"])]);
   if (hasBasicInfo) {
-    const basicSection = el("section", { class: "person-basic" });
-    basicSection.appendChild(el("h3", {}, ["基本信息"]));
     const grid = el("div", { class: "basic-grid" });
     if (person.birthday) grid.appendChild(basicItem("生日", person.birthday));
     if (person.mbti) grid.appendChild(basicItem("MBTI", person.mbti));
@@ -144,12 +136,8 @@ export function renderPersonDetail(
     if (person.description)
       grid.appendChild(basicItem("描述", person.description));
     basicSection.appendChild(grid);
-    basicSection.appendChild(
-      el("p", { class: "basic-note" }, [
-        "这些是已知 / 外部资料，不是 Cognitive Model 自动判断的结果。",
-      ])
-    );
-    content.appendChild(basicSection);
+  } else {
+    basicSection.append(el("p", { class: "archive-empty" }, ["暂无补充资料。"]));
   }
 
   /* ------- 统计 ------- */
@@ -158,15 +146,16 @@ export function renderPersonDetail(
   statsSection.appendChild(statItem("研究", String(stats.analysisCount)));
   statsSection.appendChild(statItem("人物判断", String(stats.traitCount)));
   statsSection.appendChild(statItem("八维证据", String(stats.evidenceCount)));
-  content.appendChild(statsSection);
+
 
   /* ------- 相关材料（折叠） ------- */
   const overview = el("div", { id: "person-overview", role: "tabpanel", "aria-labelledby": "overview-tab" });
-  overview.appendChild(renderPersonMaterialsSection(personMaterials));
+  const materialsPanel = el("div", { id: "person-materials", role: "tabpanel", "aria-labelledby": "materials-tab" },
+    [renderPersonMaterialsSection(personMaterials)]);
 
   /* ------- 我的研究 ------- */
-  const researchSection = el("section", { class: "person-research" });
-  researchSection.appendChild(el("h3", {}, ["🧠 我的研究"]));
+  const researchSection = el("section", { class: "person-research archive-panel" });
+  researchSection.appendChild(el("h3", {}, ["研究记录"]));
 
   const sortedResearch = [...personAnalyses].sort(
     (a, b) =>
@@ -213,17 +202,22 @@ export function renderPersonDetail(
   overview.appendChild(researchSection);
 
   /* ------- 人物判断 ------- */
-  overview.appendChild(renderTraitSection(personAnalyses));
+  const facts = el("aside", { class: "detail-stack", "aria-label": "人物资料与概览" }, [
+    el("section", { class: "archive-panel" }, [el("h3", {}, ["档案概览"]), statsSection]), basicSection,
+  ]);
+  const overviewBody = el("div", { class: "detail-stack" }, [researchSection, renderTraitSection(personAnalyses)]);
+  overview.replaceChildren(el("div", { class: "detail-columns" }, [overviewBody, facts]));
 
   /* ------- 理论视角：荣格八维 ------- */
-  const theory = el("section", { id: "person-theory", role: "tabpanel", "aria-labelledby": "theory-tab" }, [
+  const theory = el("section", { id: "person-theory", class: "archive-panel", role: "tabpanel", "aria-labelledby": "theory-tab" }, [
     el("p", { class: "model-note" }, ["以下模型根据针对该人物的研究实时计算，只反映当前证据的倾向，不代表这个人本身的固定类型。"]),
     renderFunctionModel(model, personId),
   ]);
   const tabs = el("div", { class: "person-tabs", role: "tablist", "aria-label": "人物详情" });
-  const panels = [overview, theory];
+  const panels = [overview, materialsPanel, theory];
+  const tabLabels = ["研究概览", "关联材料", "认知功能"];
   function selectTab(selected: number) {
-    state.theory = selected === 1;
+    state.tab = selected;
     panels.forEach((panel, i) => {
       panel.hidden = i !== selected;
       const button = tabs.children[i] as HTMLButtonElement;
@@ -233,23 +227,25 @@ export function renderPersonDetail(
   }
   panels.forEach((panel, i) => {
     const button = el("button", { id: panel.getAttribute("aria-labelledby")!, type: "button", role: "tab",
-      class: "btn", "aria-controls": panel.id }, [i === 0 ? "档案概览" : "认知功能"]);
+      class: "btn", "aria-controls": panel.id }, [tabLabels[i]]);
     button.onclick = () => selectTab(i);
     button.onkeydown = event => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - i;
+      const last = panels.length - 1;
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      const next = event.key === "Home" ? 0 : event.key === "End" ? last : (i + delta + panels.length) % panels.length;
       selectTab(next);
       (tabs.children[next] as HTMLButtonElement).focus();
     };
     tabs.append(button);
   });
-  selectTab(state.theory ? 1 : 0);
-  content.append(tabs, overview, theory);
+  selectTab(state.tab);
+  content.append(tabs, ...panels);
 
   container.appendChild(
     renderLayout({
-      title: person.name,
+      title: "人物详情",
       showBack: true,
       backTo: "/people",
       content,
@@ -262,11 +258,12 @@ export function renderPersonDetail(
 function renderPersonMaterialsSection(
   materials: Material[]
 ): HTMLElement {
-  const section = el("section", { class: "person-materials" });
+  const section = el("section", { class: "person-materials archive-panel" });
 
   const details = el("details", {
     class: "person-materials-details",
   }) as HTMLDetailsElement;
+  details.open = true;
   const state = personViewState();
   const summary = el("summary", { class: "person-materials-summary" });
   summary.appendChild(
@@ -399,8 +396,8 @@ interface TraitEntry {
 }
 
 function renderTraitSection(analyses: Analysis[]): HTMLElement {
-  const section = el("section", { class: "person-traits-section" });
-  section.appendChild(el("h3", {}, ["👤 人物判断"]));
+  const section = el("section", { class: "person-traits-section archive-panel" });
+  section.appendChild(el("h3", {}, ["判断摘记"]));
 
   const entries: TraitEntry[] = [];
   for (const a of analyses) {
@@ -426,7 +423,7 @@ function renderTraitSection(analyses: Analysis[]): HTMLElement {
 
   section.appendChild(
     el("p", { class: "model-note" }, [
-      "来自你的研究，每一条都可以追溯到原始材料。",
+      "判断记录来自下列研究。",
     ])
   );
 
@@ -450,18 +447,11 @@ function renderTraitEntry(entry: TraitEntry): HTMLElement {
   const matCount = entry.analysis.materialIds.length;
   wrap.appendChild(
     el("div", { class: "trait-entry-source" }, [
-      `来自：${sourceLabel}`,
+      el("a", { class: "detail-link", href: `#/analysis/${encodeURIComponent(entry.analysis.id)}` }, [sourceLabel]),
       " · ",
       matCount === 0 ? "无引用材料" : `引用 ${matCount} 份材料`,
     ])
   );
-
-  const details = el("details", { class: "trait-entry-details" });
-  details.appendChild(el("summary", {}, ["展开查看"]));
-  details.appendChild(
-    renderAnalysisCard(entry.analysis, { showSubject: false })
-  );
-  wrap.appendChild(details);
 
   return wrap;
 }
