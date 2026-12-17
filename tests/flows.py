@@ -1987,6 +1987,202 @@ class Flows(unittest.TestCase):
         expect(p.locator('#person-name')).to_have_value('兼容路径下的草稿')
         self.assertEqual(raw(p),committed)
 
+    def delay_r01_travel(self, p, wrong_target=False):
+        p.evaluate("""(wrongTarget) => {
+            const go = history.go.bind(history);
+            history.go = delta => {
+                history.go = go;
+                window.r01FrozenAtRequest = document.querySelector('.archive-edit-mode').inert;
+                window.r01Release = () => go(delta - Number(wrongTarget));
+            };
+        }""", wrong_target)
+
+    def prepare_r01_paste(self, p):
+        p.context.grant_permissions(['clipboard-read', 'clipboard-write'])
+        p.evaluate("navigator.clipboard.writeText('合成的等待期输入')")
+
+    def attempt_r01_paste(self, p, field, value):
+        expect(p.get_by_text('正在切换页面，请稍候。编辑暂时暂停。', exact=True)).to_be_visible(timeout=500)
+        pos = field.evaluate("""e => {
+            e.scrollIntoView({block:'center'});
+            const r = e.getBoundingClientRect();
+            return [r.x + r.width / 2, r.y + r.height / 2];
+        }""")
+        p.mouse.click(*pos)
+        p.keyboard.press('Control+v')
+        expect(field).to_have_value(value, timeout=300)
+
+    def test_r01_real_history_boundary_blocks_name_paste_without_navigation_api(self):
+        p = self.page(sample(), '/new', init="Object.defineProperty(window,'navigation',{value:undefined});")
+        original = raw(p)
+        self.prepare_r01_paste(p)
+        self.visit_many(p, '/new', '/people', 61)
+        self.assertLess(p.evaluate('history.length'), 61)
+        p.evaluate('history.go(1-history.length)')
+        p.wait_for_function('history.state.position > 0 && history.state.position < 40')
+        expect(p).to_have_url(self.url+'#/new')
+        click(p, '← 返回')
+        self.attempt_r01_paste(p, p.locator('#person-name'), '')
+        expect(p.locator('h1')).to_have_text('人物档案')
+        expect(p.locator('.session-drafts')).not_to_be_visible()
+        click(p, '新建人物')
+        p.fill('#person-name','超时后仍可继续编辑')
+        expect(p.locator('#person-name')).to_have_value('超时后仍可继续编辑')
+        self.assertEqual(raw(p), original)
+
+    def test_r01_missing_event_blocks_material_paste_and_late_event(self):
+        p = self.page(sample(), '/materials')
+        original = raw(p)
+        self.prepare_r01_paste(p)
+        p.goto(self.url+'#/materials/new')
+        self.delay_r01_travel(p)
+        click(p, '← 返回')
+        self.assertTrue(p.evaluate('window.r01FrozenAtRequest'))
+        self.attempt_r01_paste(p, p.locator('#mat-content'), '')
+        expect(p.locator('h1')).to_have_text('材料库')
+        p.evaluate("""() => {
+            window.r01Pops = 0;
+            addEventListener('popstate', () => ++window.r01Pops);
+            window.r01Release();
+        }""")
+        p.wait_for_function('window.r01Pops >= 2')
+        expect(p).to_have_url(self.url+'#/materials')
+        expect(p.get_by_text('正在切换页面，请稍候。编辑暂时暂停。', exact=True)).to_have_count(0)
+        expect(p.locator('.session-drafts')).not_to_be_visible()
+        p.goto(self.url+'#/materials/new')
+        body = p.locator('#mat-content')
+        expect(body).to_have_value('')
+        body.fill('迟到事件后仍可继续编辑')
+        expect(body).to_have_value('迟到事件后仍可继续编辑')
+        self.assertEqual(raw(p), original)
+        click(p, '← 返回')
+        click(p, '放弃修改')
+        expect(p).to_have_url(self.url+'#/materials')
+        p.goto(self.url+'#/materials/new')
+        p.evaluate("""() => {
+            const go = history.go.bind(history);
+            history.go = () => {
+                history.go = go;
+                window.r01FrozenAtRequest = document.querySelector('.archive-edit-mode').inert;
+                throw new Error('injected history.go failure');
+            };
+        }""")
+        click(p, '← 返回')
+        expect(p).to_have_url(self.url+'#/materials')
+        self.assertTrue(p.evaluate('window.r01FrozenAtRequest'))
+        expect(p.get_by_text('正在切换页面，请稍候。编辑暂时暂停。', exact=True)).to_have_count(0)
+        p.goto(self.url+'#/materials/new')
+        body.fill('history.go 异常后仍可继续编辑')
+        expect(body).to_have_value('history.go 异常后仍可继续编辑')
+        self.assertEqual(raw(p), original)
+
+    def test_r01_matching_event_blocks_research_note_edit_during_wait(self):
+        p = self.page(sample(), '/person/p')
+        original = raw(p)
+        self.prepare_r01_paste(p)
+        p.goto(self.url+'#/person/p/new-research')
+        self.delay_r01_travel(p)
+        click(p, '← 返回')
+        self.assertTrue(p.evaluate('window.r01FrozenAtRequest'))
+        self.attempt_r01_paste(p, p.locator('#research-interpretation'), '')
+        p.evaluate('window.r01Release()')
+        expect(p).to_have_url(self.url+'#/person/p')
+        expect(p.locator('h1')).to_have_text('小林')
+        expect(p.locator('.session-drafts')).not_to_be_visible()
+        expect(p.locator('#app [inert].archive-edit-mode')).to_have_count(0)
+        self.assertEqual(raw(p), original)
+
+    def test_r01_preserved_draft_stays_intact_during_history_replay(self):
+        p = self.page(sample(), '/people')
+        original = raw(p)
+        self.prepare_r01_paste(p)
+        click(p,'新建人物')
+        p.locator('.archive-nav a[href="#/search"]').click()
+        p.go_back()
+        p.fill('#person-name','已明确保留的姓名')
+        p.evaluate('history.forward()')
+        expect(p.get_by_role('button', name='保留草稿并搜索')).to_be_visible()
+        self.delay_r01_travel(p)
+        click(p,'保留草稿并搜索')
+        self.assertTrue(p.evaluate('window.r01FrozenAtRequest'))
+        self.attempt_r01_paste(p, p.locator('#person-name'), '已明确保留的姓名')
+        p.evaluate('window.r01Release()')
+        expect(p).to_have_url(self.url+'#/search')
+        expect(p.locator('.session-drafts')).to_have_text('会话草稿（1）')
+        click(p,'关闭搜索')
+        expect(p.locator('#person-name')).to_have_value('已明确保留的姓名')
+        expect(p.locator('.session-drafts')).not_to_be_visible()
+        p.evaluate('history.forward()')
+        expect(p.get_by_role('button', name='保留草稿并搜索')).to_be_visible()
+        self.delay_r01_travel(p)
+        click(p,'保留草稿并搜索')
+        p.locator('#person-name').evaluate("e => { e.value += '与排队输入'; }")
+        p.evaluate('window.r01Release()')
+        expect(p.get_by_text('等待期间的编辑内容已保留。请核对后再次导航。')).to_be_visible()
+        expect(p.locator('#person-name')).to_have_value('已明确保留的姓名与排队输入')
+        expect(p.locator('.session-drafts')).not_to_be_visible()
+        self.suspend_for_search(p)
+        expect(p.locator('.session-drafts')).to_have_text('会话草稿（1）')
+        click(p,'关闭搜索')
+        expect(p.locator('#person-name')).to_have_value('已明确保留的姓名与排队输入')
+        self.assertEqual(raw(p), original)
+
+    def test_r01_discard_does_not_authorize_mismatched_target(self):
+        p = self.page(sample(), '/people')
+        original = raw(p)
+        self.prepare_r01_paste(p)
+        p.locator('.archive-nav a[href="#/materials"]').click()
+        p.goto(self.url+'#/new')
+        field = p.locator('#person-name')
+        field.fill('仅授权对原目标放弃')
+        self.delay_r01_travel(p, wrong_target=True)
+        click(p,'← 返回')
+        click(p,'放弃修改')
+        self.attempt_r01_paste(p, field, '仅授权对原目标放弃')
+        p.evaluate('window.r01Release()')
+        click(p,'继续编辑')
+        expect(p).to_have_url(self.url+'#/new')
+        expect(field).to_have_value('仅授权对原目标放弃')
+        field.fill('失配后继续编辑')
+        expect(p.locator('.session-drafts')).not_to_be_visible()
+        click(p,'← 返回')
+        click(p,'放弃修改')
+        expect(p).to_have_url(self.url+'#/materials')
+        self.assertEqual(raw(p), original)
+
+    def test_r01_queued_input_invalidates_timeout_and_arrival_authorization(self):
+        for arrived in (False, True):
+            with self.subTest(arrived=arrived):
+                p = self.page(sample(), '/people')
+                original = raw(p)
+                click(p,'新建人物')
+                field = p.locator('#person-name')
+                field.focus()
+                self.delay_r01_travel(p)
+                p.get_by_role('button',name='← 返回').evaluate('button => button.click()')
+                self.assertTrue(p.evaluate('window.r01FrozenAtRequest'))
+                # Simulate an update already queued before the editor became inert.
+                field.evaluate("""e => {
+                    e.value = '已接受的排队更新';
+                    e.dispatchEvent(new Event('input',{bubbles:true}));
+                }""")
+                if arrived:
+                    p.evaluate('window.r01Release()')
+                expect(p.get_by_text('等待期间的编辑内容已保留。请核对后再次导航。',exact=True)).to_be_visible()
+                expect(p).to_have_url(self.url+'#/new')
+                expect(field).to_have_value('已接受的排队更新')
+                expect(field).to_be_focused()
+                self.assertEqual(raw(p), original)
+                self.suspend_for_search(p)
+                expect(p.locator('.session-drafts')).to_have_text('会话草稿（1）')
+                click(p,'关闭搜索')
+                expect(field).to_have_value('已接受的排队更新')
+                expect(p.locator('.session-drafts')).not_to_be_visible()
+                click(p,'← 返回')
+                click(p,'放弃修改')
+                expect(p).to_have_url(self.url+'#/people')
+                self.assertEqual(raw(p), original)
+
     def test_f08_mobile_threshold_restores_people_and_keeps_other_filters(self):
         d = sample()
         d['people'] += [dict(d['people'][0], id=f'p{i}', name=f'合成人物{i}') for i in range(1,9)]

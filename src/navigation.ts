@@ -82,6 +82,7 @@ interface Travel {
   to: Position;
   arrive: () => void;
   recover: () => void;
+  releaseEditor?: () => void;
   timer: number;
 }
 let pending: Travel | undefined;
@@ -219,11 +220,33 @@ function open(path: string, replace = false, primary = false, draft?: Draft, sou
   show(page);
 }
 
+function freezeTravelEditor() {
+  const shell = root.querySelector<HTMLElement>(".archive-edit-mode");
+  if (!shell || shell.inert) return;
+  const focus = document.activeElement;
+  const status = el("div", { class: "data-messages", role: "status", tabindex: "-1" }, [
+    "正在切换页面，请稍候。编辑暂时暂停。",
+  ]);
+  shell.inert = true;
+  shell.before(status);
+  if (shell.contains(focus)) status.focus({ preventScroll: true });
+  return () => {
+    const restore = document.activeElement === status || document.activeElement === document.body;
+    status.remove();
+    shell.inert = false;
+    // Let arrival or a replacement dialog take focus first.
+    if (restore && focus instanceof HTMLElement) queueMicrotask(() => {
+      if (focus.isConnected && document.activeElement === document.body) focus.focus({ preventScroll: true });
+    });
+  };
+}
+
 function stopTravel() {
   const request = pending;
-  if (request) window.clearTimeout(request.timer);
   pending = undefined;
-  return request;
+  if (!request) return;
+  window.clearTimeout(request.timer);
+  request.releaseEditor?.();
 }
 
 function distance(from: Position, to: Position) {
@@ -260,6 +283,7 @@ function travel(from: Position, to: Position, arrive: () => void, recover: () =>
   };
   request.timer = window.setTimeout(timeOut, travelDeadline);
   pending = request;
+  request.releaseEditor = freezeTravelEditor();
   try { history.go(delta); }
   catch { timeOut(); }
 }
@@ -284,10 +308,25 @@ function recoveryPath(path: string, fallback: string) {
 
 function go(target: Position, fallback: () => void) {
   const from = positionOf(current);
+  const active = editor;
+  const input = active && JSON.stringify(active.values());
+  function authorized() {
+    if (editor !== active) return false;
+    if (!active || JSON.stringify(active.values()) === input) return true;
+    // Retain the mounted editor if an already queued update changed its input.
+    if (draftAt(current)?.editor === active) {
+      drafts.delete(active.id);
+      current.draftId = undefined;
+      updateDraftAccess();
+    }
+    if (!matches(stamp(), current)) keepCurrent();
+    store.setNotice("等待期间的编辑内容已保留。请核对后再次导航。");
+    return false;
+  }
   travel(from, target, () => {
     const observed = stamp();
-    if (observed) accept(observed);
-  }, fallback);
+    if (observed && authorized()) accept(observed);
+  }, () => { if (authorized()) fallback(); });
 }
 
 function suspend(active: Editor, append?: Draft["append"]) {
