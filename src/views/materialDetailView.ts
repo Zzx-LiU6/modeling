@@ -67,11 +67,13 @@ export function renderMaterialDetail(
         : "";
     showModal({
       title: "删除材料",
-      message: `将永久删除这份材料。${extra}`,
+      operation: "delete", targets: [["materials", materialId]],
+      message: `将永久删除《${material.title}》。${extra}`,
       confirmText: "删除",
       danger: true,
-      onConfirm: async () => {
+      onConfirm: async stillHere => {
         if (!await store.deleteMaterial(materialId)) return;
+        if (!stillHere()) { store.setNotice(`已保存。已删除材料《${material.title}》。`); return; }
         navigate("/materials");
       },
     });

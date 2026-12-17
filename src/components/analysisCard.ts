@@ -70,7 +70,8 @@ export function renderAnalysisCard(
   delBtn.addEventListener("click", () => {
     showModal({
       title: "删除研究",
-      message: "这条研究将被删除，引用的材料本身不受影响。",
+      operation: "delete", targets: [["analyses", analysis.id]],
+      message: `将删除《${analysis.title || "未命名研究"}》（${analysis.subjectLabel}）。引用的材料本身不受影响。`,
       confirmText: "删除",
       danger: true,
       onConfirm: () => store.deleteAnalysis(analysis.id),

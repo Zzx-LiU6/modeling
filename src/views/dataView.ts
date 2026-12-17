@@ -1,7 +1,8 @@
 import { store } from "../store";
+import { pageContext } from "../navigation";
 import { el } from "../utils/dom";
 import { renderLayout } from "../components/layout";
-import { readableBackups, backupRisk } from "../components/dataSafety";
+import { readableBackups, backupRisk, readFormalSnapshot, snapshotFilename } from "../components/dataSafety";
 import {
   exportAppData,
   downloadJSON,
@@ -13,8 +14,14 @@ import { showModal } from "../components/modal";
 
 export function renderData(container: HTMLElement) {
   const data = store.getData();
+  const tabRaw = store.committedRaw();
   const originals = readableBackups();
+  const readStatus = el("p", { "aria-live": "polite" });
+  const recovery = el("div");
   const overview = el("section", { class: "archive-panel", "aria-label": "资料库概览" }, [
+    el("p", { class: "archive-empty" }, [
+      `人物、材料、研究、版本与快照按本页快照统计${tabRaw === null ? "（尚无已加载主库）" : ""}。原件数量按打开本页时可读取的浏览器存储统计。`,
+    ]),
     statistics("data-overview", [
       ["人物", data.people.length], ["材料", data.materials.length], ["研究", data.analyses.length],
     ]),
@@ -26,12 +33,13 @@ export function renderData(container: HTMLElement) {
   const actions = el("div", { class: "home-actions" });
   const exportBtn = el("button", { class: "btn btn-primary" }, ["导出 JSON"]);
   exportBtn.addEventListener("click", () => {
-    downloadJSON(
-      `cognitive-model-${new Date().toISOString().slice(0, 10)}.json`,
-      exportAppData(store.getData())
-    );
+    const verified = readFormalSnapshot(readStatus, recovery);
+    if (verified) downloadJSON(verified.filename, verified.raw);
   });
   actions.appendChild(exportBtn);
+  const oldExport = el("button", { class: "btn", type: "button" }, ["下载本页旧快照"]);
+  oldExport.onclick = () => downloadJSON(snapshotFilename("tab-snapshot"), tabRaw ?? exportAppData(data));
+  actions.append(oldExport);
 
   const importBtn = el("button", { class: "btn" }, ["导入 JSON"]);
   const fileInput = el("input", {
@@ -39,12 +47,22 @@ export function renderData(container: HTMLElement) {
     accept: ".json,application/json",
     style: "display:none",
   });
+  let fileRequest = 0;
+  let dismissPreview: (() => void) | undefined;
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
-    const current = store.getData();
+    const request = ++fileRequest;
+    dismissPreview?.();
+    fileInput.value = "";
+    const origin = pageContext();
+    const isCurrent = () => origin.current() && fileInput.isConnected && request === fileRequest;
+    const baseline = store.editorVersion();
+    const current = baseline.data;
     try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      const bytes = await file.arrayBuffer();
+      if (!isCurrent()) return;
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       const parsed = parseLibraryJSON(text);
       const result = validateAppData(parsed);
       if (result.errors.length || !result.data) {
@@ -52,20 +70,21 @@ export function renderData(container: HTMLElement) {
         return;
       }
       const data = result.data;
-      if (!fileInput.isConnected) return;
-      showModal({
+      if (!store.editorVersionMatches(baseline) || !store.editorStorageMatches()) {
+        store.reportImportConflict(data);
+        return;
+      }
+      dismissPreview = showModal({
         title: "确认导入",
+        operation: "import",
         message: [file.name, result.notice, preview(current, data)].filter(Boolean).join("\n"),
         confirmText: "替换并导入",
         danger: true,
-        onConfirm: () => {
-          if (fileInput.isConnected) void store.replaceAll(data, current);
-        },
+        onConfirm: () => { if (isCurrent()) return store.replaceAll(data, current); },
+        onStale: () => store.reportImportConflict(data),
       });
     } catch (e) {
-      store.setError("导入失败：" + (e as Error).message);
-    } finally {
-      fileInput.value = "";
+      if (isCurrent()) store.setError("导入失败：" + (e as Error).message);
     }
   });
   importBtn.addEventListener("click", () => fileInput.click());
@@ -75,9 +94,9 @@ export function renderData(container: HTMLElement) {
 
   const current = el("section", { class: "archive-panel" }, [
     el("h2", {}, ["当前资料库"]),
-    el("p", {}, ["导出正式 v7 JSON，可在支持该格式的浏览器中恢复。文件包含私人资料，请另存离线副本。"]),
+    el("p", {}, ["导出 JSON 会重新读取并校验实际主库。本页旧快照是加载到当前标签页的数据。文件包含私人资料，请另存离线副本。"]),
     el("p", {}, ["导入会先校验并预览变化。确认后将整库替换，替换前会保留已有主库原件。"]),
-    actions,
+    actions, readStatus, recovery,
   ]);
   const history = el("section", { class: "archive-panel" }, [
     el("h2", {}, ["历史原件"]),

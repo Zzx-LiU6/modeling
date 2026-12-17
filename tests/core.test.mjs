@@ -393,3 +393,28 @@ test('F01 editor receipts identify only the confirmed addition in the same gener
   assert.equal(s.editorVersion().generation, added.generation + 1);
   assert.equal(s.verifiedAddition(before, 'people', person.id), undefined);
 });
+
+test('F03 reads verified persisted bytes without changing the existing editor baseline', () => {
+  const d = fixture();
+  const original = JSON.stringify(d);
+  entries.set(key, original);
+  const s = new Store();
+  const opened = s.editorVersion();
+  const latest = structuredClone(d);
+  latest.people[0].name = '其他标签页';
+  latest.analyses[0].subjectLabel = '其他标签页';
+  const raw = JSON.stringify(latest, null, 2);
+  entries.set(key, raw);
+  const { snapshot, stale } = s.readPersistedSnapshot();
+  assert.equal(stale, true);
+  assert.equal(snapshot.kind, 'ready');
+  assert.equal(snapshot.raw, raw);
+  assert.deepEqual(snapshot.data, latest);
+  assert.ok(s.editorVersionMatches(opened));
+  assert.equal(s.committedRaw(), original);
+  entries.set(key, '{"schemaVersion":8}');
+  const future = s.readPersistedSnapshot();
+  assert.equal(future.snapshot.kind, 'future');
+  assert.equal(future.snapshot.raw, '{"schemaVersion":8}');
+  assert.ok(s.editorVersionMatches(opened));
+});

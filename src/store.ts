@@ -84,6 +84,17 @@ export class Store {
     return { data: this.data, generation: this.generation };
   }
 
+  editorVersionMatches(version: EditorVersion): boolean {
+    return version.data === this.data && version.generation === this.generation;
+  }
+
+  readPersistedSnapshot() {
+    const snapshot = loadData();
+    return { snapshot, stale: snapshot.kind === "unavailable" || snapshot.raw !== this.base.raw };
+  }
+
+  committedRaw(): string | null { return this.base.raw; }
+
   editorStorageMatches(): boolean {
     try { return localStorage.getItem(STORAGE_KEY) === this.base.raw; }
     catch { return false; }
@@ -97,6 +108,14 @@ export class Store {
 
   setError(message: string): void {
     this.onMessage?.("error", message);
+  }
+
+  setNotice(message: string): void {
+    this.onMessage?.("notice", message);
+  }
+
+  reportImportConflict(candidate: AppData): void {
+    this.onMessage?.("error", "导入冲突。主库在预览后已变化，请保存候选副本并重新核对。", candidate);
   }
 
   subscribe(listener: Listener): () => void {

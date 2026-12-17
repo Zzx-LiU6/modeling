@@ -1367,6 +1367,349 @@ class Flows(unittest.TestCase):
         q.reload()
         self.assertEqual(json.loads(raw(q)),json.loads(exported))
 
+    def test_f03_formal_exports_read_persisted_bytes_and_preserve_draft(self):
+        d = sample()
+        d['materials'][0].update(content='合成\r\n原文\r', tags=['逗,号','重复','重复'], extension={'exact': ' 保留 '})
+        d['analyses'] = [
+            dict(id='r1', title='保留研究', subjectPersonId='p',subjectLabel='小林',
+                 materialIds=['m1'], traits=[], evidence=[], **STAMP),
+            dict(id='r2', title='删除研究', subjectPersonId='p',subjectLabel='小林',
+                 materialIds=['m2'], traits=[], evidence=[], **STAMP),
+        ]
+        d['modelSnapshots'] = [{'synthetic': True, 'extension': 7}]
+        a = self.page(d,'/materials/m1/edit')
+        a.fill('#mat-title','标签页 A 未提交草稿')
+        nav = a.get_by_role('navigation',name='工作空间')
+        nav.get_by_role('link',name='全局搜索').click()
+        click(a,'保留草稿并搜索')
+        nav.get_by_role('link',name='数据管理').click()
+        b = self.page(route='/new',context=a.context)
+        b.fill('#person-name','标签页 B 已保存')
+        click(b,'创建')
+        expect(b.locator('h1')).to_have_text('标签页 B 已保存')
+
+        def check_download():
+            expected = raw(b)
+            with a.expect_download() as downloaded:
+                click(a,'导出 JSON')
+            self.assertIn('-current-',downloaded.value.suggested_filename)
+            self.assertEqual(downloaded.value.path().read_bytes().decode(),expected)
+            expect(a.get_by_text('本页快照已过期',exact=False)).to_be_visible()
+            return expected
+
+        check_download()
+        b.goto(self.url+'#/materials/m1/edit')
+        b.fill('#mat-title','来自 B 的材料修订')
+        click(b,'保存')
+        expect(b.locator('h1')).to_have_text('来自 B 的材料修订')
+        b.goto(self.url+'#/analysis/r2')
+        click(b,'删除研究')
+        click(b,'删除')
+        expect(b).to_have_url(self.url+'#/person/p')
+        current = check_download()
+        result = json.loads(current)
+        self.assertEqual([r['id'] for r in result['analyses']],['r1'])
+        self.assertEqual(result['analyses'][0]['materialIds'],['m1'])
+        self.assertEqual(result['materials'][0]['content'],d['materials'][0]['content'])
+        result['modelSnapshots'].append({'replacement':True})
+        upload(b,result)
+        click(b,'替换并导入')
+        expect(b.locator('[role=status]')).to_contain_text('导入成功')
+        exported = check_download()
+        with a.expect_download() as old:
+            click(a,'下载本页旧快照')
+        self.assertIn('-tab-snapshot-',old.value.suggested_filename)
+        self.assertEqual(json.loads(old.value.path().read_bytes()),d)
+        expect(a.locator('.data-overview dd')).to_have_text(['1','2','2'])
+        click(a,'← 返回')
+        click(a,'关闭搜索')
+        expect(a.locator('#mat-title')).to_have_value('标签页 A 未提交草稿')
+        expect(a.get_by_text('草稿待核对',exact=False)).to_be_visible()
+        self.assertEqual(raw(a),exported)
+
+        isolated = self.page(route='/data')
+        upload(isolated,exported)
+        click(isolated,'替换并导入')
+        expect(isolated.locator('[role=status]')).to_contain_text('导入成功')
+        isolated.reload()
+        self.assertEqual(json.loads(raw(isolated)),result)
+
+    def test_f03_unverified_or_unreadable_storage_and_read_only_export(self):
+        for state in ('bad-json','future','read-error','no-locks'):
+            with self.subTest(state=state):
+                options = {'init': "Object.defineProperty(navigator,'locks',{value:undefined})"} if state=='no-locks' else {}
+                p = self.page(sample(),'/data',**options)
+                original = raw(p)
+                if state=='no-locks':
+                    self.assertEqual(download(p,'导出 JSON'),original)
+                    continue
+                replacement = '{' if state=='bad-json' else '{"schemaVersion":8}'
+                if state=='read-error':
+                    p.evaluate("(key) => {const read=Storage.prototype.getItem; Storage.prototype.getItem=function(k){if(k===key) throw Error('拒绝读取'); return read.call(this,k);}}",KEY)
+                else:
+                    p.evaluate('([k,v])=>localStorage.setItem(k,v)',[KEY,replacement])
+                downloads = []
+                p.on('download',lambda event: downloads.append(event))
+                click(p,'导出 JSON')
+                expect(p.get_by_text('无法生成当前正式备份',exact=False)).to_be_visible()
+                self.assertEqual(downloads,[])
+                if state=='read-error':
+                    expect(p.get_by_role('button',name='下载未验证的主库原始数据')).to_have_count(0)
+                else:
+                    self.assertEqual(download(p,'下载未验证的主库原始数据'),replacement)
+                self.assertEqual(download(p,'下载本页旧快照'),original)
+
+    def test_f03_uncertain_notice_and_candidate_survive_conflict_and_export(self):
+        for failure in ('throw','mismatch'):
+            with self.subTest(failure=failure):
+                p = self.page(sample(), '/materials/m1/edit')
+                p.fill('#mat-title','实际已写入的候选')
+                p.evaluate("""([key,mode]) => {
+                    const read=Storage.prototype.getItem, write=Storage.prototype.setItem;
+                    let wrote=false, once=true;
+                    Storage.prototype.setItem=function(k,v){write.call(this,k,v); if(k===key) wrote=true;};
+                    Storage.prototype.getItem=function(k){
+                        if(k===key && wrote && once){once=false; if(mode==='throw') throw Error('回读失败'); return '{}';}
+                        return read.call(this,k);
+                    };
+                }""", [KEY,failure])
+                click(p,'保存')
+                alert = p.locator('[role=alert]')
+                expect(alert).to_contain_text('无法确认写入结果')
+                committed = raw(p)
+                p.fill('#mat-title','再次尝试但冲突')
+                click(p,'保存')
+                expect(alert).to_contain_text('写入冲突')
+                expect(alert).to_contain_text('无法确认写入结果')
+                for label, kind, value in [
+                    ('导出待核对候选副本','candidate-unverified','实际已写入的候选'),
+                    ('导出未保存副本','candidate-unsubmitted','再次尝试但冲突'),
+                ]:
+                    with p.expect_download() as item:
+                        click(p,label)
+                    self.assertIn(kind,item.value.suggested_filename)
+                    self.assertEqual(json.loads(item.value.path().read_bytes())['materials'][0]['title'],value)
+                click(p,'重新读取主库')
+                self.assertEqual(download(p,'下载已验证的持久化主库'),committed)
+                expect(p.locator('#mat-title')).to_have_value('再次尝试但冲突')
+                expect(alert).to_contain_text('无法确认写入结果')
+                p.get_by_role('navigation',name='工作空间').get_by_role('link',name='全局搜索').click()
+                click(p,'保留草稿并搜索')
+                p.get_by_role('navigation',name='工作空间').get_by_role('link',name='数据管理').click()
+                self.assertEqual(download(p,'导出 JSON'),committed)
+                expect(alert).to_contain_text('无法确认写入结果')
+                click(p,'确认已核对')
+                expect(alert).not_to_contain_text('无法确认写入结果')
+                self.assertEqual(raw(p),committed)
+
+    def test_f04_unconfirmed_operations_expire_on_navigation_and_escape(self):
+        data = sample()
+        data['analyses'] = [dict(id='r',title='合成研究',subjectPersonId='p',subjectLabel='小林',
+                                 materialIds=['m1','m2'],traits=[],evidence=[],**STAMP)]
+        for action in ('back','forward','primary','hash','escape','import'):
+            with self.subTest(action=action):
+                p = self.page(data,'/materials/m1')
+                before = raw(p)
+                if action=='back':
+                    p.goto(self.url+'#/materials/m2')
+                    click(p,'删除材料')
+                    expect(p.locator('.modal-message')).to_contain_text('m2')
+                elif action=='forward':
+                    p.goto(self.url+'#/analysis/r')
+                    p.go_back()
+                    click(p,'删除材料')
+                elif action=='primary':
+                    p.goto(self.url+'#/person/p')
+                    p.locator('.record-actions summary').click()
+                    click(p,'删除人物')
+                    expect(p.locator('.modal-message')).to_contain_text('小林')
+                elif action=='hash':
+                    p.goto(self.url+'#/analysis/r')
+                    p.locator('.research-material-remove').first.click()
+                    expect(p.locator('.modal-message')).to_contain_text('合成研究')
+                elif action=='escape':
+                    p.goto(self.url+'#/analysis/r')
+                    click(p,'删除研究')
+                    expect(p.locator('.modal-message')).to_contain_text('合成研究')
+                else:
+                    p.goto(self.url+'#/data')
+                    upload(p,sample())
+                    expect(p.get_by_role('dialog',name='确认导入')).to_be_visible()
+                p.evaluate("window.oldConfirm = document.querySelector('dialog[open] .modal-actions button:last-child')")
+                if action in ('back','import'):
+                    p.go_back()
+                    expected = '/materials/m1'
+                elif action=='forward':
+                    p.go_forward()
+                    expected = '/analysis/r'
+                elif action=='primary':
+                    p.locator('.archive-nav a[href="#/materials"]').evaluate('e=>e.click()')
+                    expected = '/materials'
+                elif action=='hash':
+                    p.evaluate("location.hash='#/materials/m1'; window.oldConfirm.click()")
+                    expected = '/materials/m1'
+                else:
+                    p.keyboard.press('Escape')
+                    expected = '/analysis/r'
+                expect(p).to_have_url(self.url+'#'+expected)
+                expect(p.locator('dialog[open]')).to_have_count(0)
+                p.evaluate('window.oldConfirm.click()')
+                self.assertEqual(raw(p),before)
+
+    def test_f04_stale_target_and_authorized_delayed_delete(self):
+        d = sample()
+        d['analyses'] = [dict(id='r',title='合成研究',subjectPersonId='p',subjectLabel='小林',
+                              materialIds=['m1','m2'],traits=[],evidence=[],**STAMP)]
+        p = self.page(d,'/materials/m1')
+        p.goto(self.url+'#/materials/m2')
+        click(p,'删除材料')
+        q = self.page(route='/materials/m2/edit',context=p.context)
+        q.fill('#mat-title','其他标签页已修改')
+        click(q,'保存')
+        expect(q.locator('h1')).to_have_text('其他标签页已修改')
+        before = raw(q)
+        click(p,'删除')
+        expect(p.locator('[role=alert]')).to_contain_text('操作冲突')
+        self.assertEqual(raw(p),before)
+        expect(p).to_have_url(self.url+'#/materials/m2')
+        p.reload()
+        click(p,'删除材料')
+        q.goto(self.url+'#/materials/m2')
+        click(q,'删除材料')
+        click(q,'删除')
+        expect(q).to_have_url(self.url+'#/materials')
+        deleted = raw(q)
+        click(p,'删除')
+        expect(p.locator('[role=alert]')).to_contain_text('操作冲突')
+        self.assertEqual(raw(p),deleted)
+
+        a = self.page(d,'/materials/m1')
+        a.goto(self.url+'#/materials/m2')
+        self.hold_next_lock(a)
+        click(a,'删除材料')
+        click(a,'删除')
+        a.wait_for_function('typeof window.releaseLock === "function"')
+        a.go_back()
+        expect(a.locator('h1')).to_have_text('m1')
+        a.evaluate('() => {window.releaseLock()}')
+        expect(a.locator('[role=status]')).to_contain_text('已删除材料《m2》')
+        expect(a).to_have_url(self.url+'#/materials/m1')
+        result = json.loads(raw(a))
+        self.assertEqual([m['id'] for m in result['materials']],['m1'])
+        self.assertEqual(result['analyses'][0]['materialIds'],['m1'])
+        self.assertEqual(result['people'],d['people'])
+        expect(a.locator('dialog[open]')).to_have_count(0)
+
+    def test_f04_import_reading_is_bound_to_view_and_latest_request(self):
+        for mode in ('leave-view','latest-request'):
+            with self.subTest(mode=mode):
+                p = self.page(sample(),'/data')
+                before = raw(p)
+                p.evaluate("""() => {
+                  const read = File.prototype.arrayBuffer;
+                  File.prototype.arrayBuffer = function() {
+                    if (this.name==='a.json') return new Promise(resolve => {
+                      window.releaseFile = async () => resolve(await read.call(this));
+                    });
+                    return read.call(this);
+                  };
+                }""")
+                file = p.locator('input[type=file]')
+                file.set_input_files(dict(name='a.json',mimeType='application/json',buffer=b'{'))
+                p.wait_for_function('typeof window.releaseFile === "function"')
+                if mode=='leave-view':
+                    p.get_by_role('navigation',name='工作空间').get_by_role('link',name='人物档案').click()
+                else:
+                    data = sample()
+                    data['people'][0]['name']='文件 B'
+                    file.set_input_files(dict(name='b.json',mimeType='application/json',buffer=json.dumps(data).encode()))
+                    expect(p.locator('.modal-message')).to_contain_text('b.json')
+                p.evaluate('async () => {await window.releaseFile()}')
+                expect(p.locator('[role=alert]')).not_to_contain_text('导入失败')
+                self.assertEqual(raw(p),before)
+                if mode=='latest-request':
+                    expect(p.locator('.modal-message')).to_contain_text('b.json')
+                    click(p,'替换并导入')
+                    expect(p.locator('[role=status]')).to_contain_text('导入成功')
+                    self.assertEqual(json.loads(raw(p)),data)
+                else:
+                    expect(p.locator('dialog[open]')).to_have_count(0)
+
+    def hold_next_lock(self, page):
+        page.evaluate("""() => {
+            const request = navigator.locks.request.bind(navigator.locks);
+            window.lockCalls = 0;
+            navigator.locks.request = (...args) => {
+              if (++window.lockCalls !== 1) return request(...args);
+              return new Promise(resolve => { window.releaseLock = () => resolve(request(...args)); });
+            };
+        }""")
+
+    def test_f12_inline_person_submission_freezes_fields_and_restores_failure(self):
+        for outcome in ('success','failure','conflict'):
+            with self.subTest(outcome=outcome):
+                p = self.page(sample(),'/materials/new')
+                outer = '整个材料原文\r\n第二行'
+                p.fill('#mat-title','尚未提交的材料')
+                p.fill('#mat-source','合成资料')
+                p.fill('#mat-content',outer)
+                click(p,'＋ 新建人物')
+                p.fill('#quick-person-name','先提交的合成人物')
+                self.hold_next_lock(p)
+                click(p,'创建并选中')
+                p.wait_for_function('typeof window.releaseLock === "function"')
+                for selector in ('#quick-person-name','#quick-person-type'):
+                    expect(p.locator(selector)).to_be_disabled()
+                expect(p.get_by_text('正在保存人物，请稍候。')).to_be_visible()
+                dialog = p.get_by_role('dialog', name='新建人物')
+                expect(dialog.get_by_role('button',name='取消')).to_be_disabled()
+                expect(dialog.get_by_role('button',name='创建并选中')).to_be_disabled()
+                p.keyboard.type('等待期间的输入')
+                p.keyboard.press('Enter')
+                p.keyboard.press('Escape')
+                dialog.get_by_role('button',name='创建并选中').dispatch_event('dblclick')
+                dialog.get_by_role('button',name='创建并选中').dispatch_event('click')
+                p.locator('#quick-person-name').dispatch_event('keydown',{'key':'Enter'})
+                expect(dialog).to_be_visible()
+                expect(p.locator('#quick-person-name')).to_have_value('先提交的合成人物')
+                self.assertEqual(p.evaluate('window.lockCalls'),1)
+                if outcome=='failure':
+                    p.evaluate("() => {window.previousWrite=Storage.prototype.setItem; Storage.prototype.setItem=()=>{throw Error('合成写入失败')};}")
+                if outcome=='conflict':
+                    q = self.page(route='/new', context=p.context)
+                    q.fill('#person-name','其他标签页先保存')
+                    click(q,'创建')
+                    expect(q.locator('h1')).to_have_text('其他标签页先保存')
+                before = raw(p)
+                p.evaluate('() => {window.releaseLock()}')
+                if outcome!='success':
+                    expect(p.locator('[role=alert]')).to_contain_text('冲突' if outcome=='conflict' else '合成写入失败')
+                    expect(p.locator('#quick-person-name')).to_be_enabled()
+                    expect(p.locator('#quick-person-name')).to_be_focused()
+                    expect(p.locator('#quick-person-name')).to_have_value('先提交的合成人物')
+                    self.assertEqual(raw(p),before)
+                    if outcome=='conflict':
+                        p.keyboard.press('Escape')
+                        click(p,'放弃修改')
+                        expect(p.locator('#mat-title')).to_have_value('尚未提交的材料')
+                        expect(p.locator('#mat-content')).to_have_value('整个材料原文\n第二行')
+                        expect(p.locator('.person-chip.active')).to_have_count(0)
+                        continue
+                    p.evaluate('() => {Storage.prototype.setItem=window.previousWrite}')
+                    click(p,'创建并选中')
+                expect(dialog).to_have_count(0)
+                expect(p.locator('.person-chip.active')).to_have_text('先提交的合成人物')
+                expect(p.locator('#mat-content')).to_have_value('整个材料原文\n第二行')
+                expect(p.locator('#mat-title')).to_have_value('尚未提交的材料')
+                saved = json.loads(raw(p))
+                person = next(x for x in saved['people'] if x['name']=='先提交的合成人物')
+                self.assertEqual(len(saved['people']),2)
+                self.assertEqual(len(saved['materials']),2)
+                click(p,'保存材料')
+                expect(p.locator('h1')).to_have_text('尚未提交的材料')
+                material = json.loads(raw(p))['materials'][-1]
+                self.assertEqual((material['personIds'],material['content']),([person['id']],'整个材料原文\n第二行'))
+
     def test_workspace_layout(self):
         d = sample()
         d['materials'][0]['title'] = 'A' * 120

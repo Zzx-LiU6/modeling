@@ -70,11 +70,13 @@ export function renderResearchDetail(
   delBtn.addEventListener("click", () => {
     showModal({
       title: "删除研究",
-      message: "这条研究将被删除，引用的材料本身不受影响。",
+      operation: "delete", targets: [["analyses", analysisId]],
+      message: `将删除《${analysis.title || "未命名研究"}》（${analysis.subjectLabel}）。引用的材料本身不受影响。`,
       confirmText: "删除",
       danger: true,
-      onConfirm: async () => {
+      onConfirm: async stillHere => {
         if (!await store.deleteAnalysis(analysisId)) return;
+        if (!stillHere()) { store.setNotice(`已保存。已删除研究《${analysis.title || "未命名研究"}》。`); return; }
         if (analysis.subjectPersonId) {
           navigate(`/person/${encodeURIComponent(analysis.subjectPersonId)}`);
         } else {
@@ -119,6 +121,7 @@ export function renderResearchDetail(
       const restore = el("button", { type: "button", class: "btn" }, ["关联这份材料"]);
       restore.addEventListener("click", () => showModal({
         title: "确认添加引用",
+        operation: "link", targets: [["analyses", analysisId], ["materials", candidate.id]],
         message: `将《${candidate.title}》关联到《${analysis.title || "未命名研究"}》？`,
         confirmText: "确认关联",
         onConfirm: () => store.addMaterialsToAnalysis(analysisId, [candidate.id]),
@@ -159,7 +162,8 @@ export function renderResearchDetail(
       );
       removeBtn.addEventListener("click", () => showModal({
         title: "解除材料引用",
-        message: `将《${m.title}》从这条研究的引用中移除。材料仍保留在材料库中。`,
+        operation: "unlink", targets: [["analyses", analysisId], ["materials", m.id]],
+        message: `将《${m.title}》从《${analysis.title || "未命名研究"}》（${analysis.subjectLabel}）的引用中移除。材料仍保留在材料库中。`,
         confirmText: "解除引用",
         onConfirm: () => store.removeMaterialFromAnalysis(analysisId, m.id),
       }));

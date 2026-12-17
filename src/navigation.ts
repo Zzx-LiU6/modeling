@@ -34,6 +34,16 @@ let entries: Entry[] = [];
 let index = 0;
 let root: HTMLElement;
 let render: () => void;
+let view = new AbortController();
+let visit = {};
+
+export function pageContext() {
+  const signal = view.signal;
+  const owner = visit;
+  const hash = location.hash;
+  const sameVisit = () => visit === owner && location.hash === hash;
+  return { signal, current: () => !signal.aborted && sameVisit(), sameVisit };
+}
 let editor: Editor | undefined;
 let busy = false;
 let dialog: HTMLDialogElement | undefined;
@@ -59,7 +69,10 @@ function remember() {
   page.expanded = Array.from(root.querySelectorAll("details"), node => node.open);
 }
 
-function show(next: number) {
+function show(next: number, redraw = false) {
+  if (!redraw) visit = {};
+  view.abort();
+  view = new AbortController();
   editor = undefined;
   index = next;
   const page = entries[index];
@@ -90,7 +103,7 @@ export function archiveChanged() {
 export function refreshView() {
   if (editor) return;
   remember();
-  show(index);
+  show(index, true);
 }
 
 function tag(position: number, primary = false) { return { archiveSession: session, position, primary }; }

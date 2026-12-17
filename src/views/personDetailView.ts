@@ -103,11 +103,13 @@ export function renderPersonDetail(
     const extra = extraParts.length ? "\n" + extraParts.join(" ") : "";
     showModal({
       title: "删除人物",
+      operation: "delete", targets: [["people", personId]],
       message: `将删除「${person.name}」。${extra}`,
       confirmText: "删除",
       danger: true,
-      onConfirm: async () => {
+      onConfirm: async stillHere => {
         if (!await store.deletePerson(personId)) return;
+        if (!stillHere()) { store.setNotice(`已保存。已删除人物「${person.name}」。`); return; }
         navigate("/people");
       },
     });

@@ -45,6 +45,27 @@ export function preview(current: AppData, incoming: AppData): string {
   ].join("\n");
 }
 
+export function snapshotFilename(kind: "current" | "tab-snapshot" | "candidate-unverified" | "candidate-unsubmitted" | "unverified-storage") {
+  return `cognitive-model-${kind}-${new Date().toISOString().replace(/:/g, "-")}.json`;
+}
+
+export function readFormalSnapshot(status: HTMLElement, recovery: HTMLElement) {
+  const { snapshot, stale } = store.readPersistedSnapshot();
+  recovery.replaceChildren();
+  if (snapshot.kind === "ready") {
+    status.textContent = stale
+      ? "本页快照已过期。备份取自本次读取并验证的持久化主库。页面和草稿保留原状态。"
+      : "已读取并验证当前持久化主库。";
+    return { raw: snapshot.raw!, filename: snapshotFilename("current") };
+  }
+  const freshness = snapshot.kind === "unavailable" ? "本页快照的新鲜度无法核对。" : stale ? "本页快照已过期。" : "";
+  status.textContent = freshness + (snapshot.kind === "empty" ? "尚无持久化主库，无法生成正式备份。"
+    : "无法生成当前正式备份。" + (snapshot.kind === "migration" ? "主库仍待迁移。" : "error" in snapshot ? snapshot.error : ""));
+  const raw = snapshot.raw;
+  if (raw !== null) recovery.append(button("下载未验证的主库原始数据", () => downloadJSON(snapshotFilename("unverified-storage"), raw)));
+  return null;
+}
+
 function button(label: string, action: () => void) {
   const node = el("button", { class: "btn", type: "button" }, [label]);
   node.addEventListener("click", action);
@@ -99,9 +120,11 @@ export function appendBackups(container: HTMLElement, keys = readableBackups()) 
 
 // This sibling of #app survives every view's clear(container).
 export function mountMessages(app: HTMLElement) {
-  const error = el("div", { role: "alert", "aria-atomic": "true" });
+  const pending = el("div");
+  const error = el("div");
+  const alerts = el("div", { role: "alert", "aria-atomic": "true" }, [pending, error]);
   const notice = el("div", { role: "status", "aria-atomic": "true" });
-  const region = el("div", { class: "data-messages" }, [error, notice]);
+  const region = el("div", { class: "data-messages" }, [alerts, notice]);
   app.before(region);
   if (typeof ResizeObserver === "function") new ResizeObserver(() => {
     document.documentElement.style.setProperty("--message-height", (region.closest("dialog") ? 0 : region.offsetHeight) + "px");
@@ -127,22 +150,31 @@ export function mountMessages(app: HTMLElement) {
   store.onMessage = (kind, message, draft, verificationPending) => {
     error.replaceChildren();
     notice.replaceChildren();
-    const target = kind === "error" ? error : notice;
+    const target = verificationPending ? pending : kind === "error" ? error : notice;
     const body = el("div", {}, [message]);
     if (draft) {
       const snapshot = JSON.stringify(draft, null, 2);
       body.appendChild(el("p", {}, [verificationPending
         ? "候选副本含本次尝试提交的私人资料。核对主库后再决定是否重试。"
         : "本次候选资料未提交。可重试，也可在离开前下载完整副本。"]));
+      const filename = snapshotFilename(verificationPending ? "candidate-unverified" : "candidate-unsubmitted");
       body.appendChild(button(verificationPending ? "导出待核对候选副本" : "导出未保存副本",
-        () => downloadJSON("unsaved.json", snapshot)));
-      if (verificationPending) body.appendChild(button("重新读取主库", () => location.reload()));
+        () => downloadJSON(filename, snapshot)));
+      if (verificationPending) {
+        const status = el("p", { "aria-live": "polite" });
+        const recovery = el("div");
+        body.append(button("重新读取主库", () => {
+          const verified = readFormalSnapshot(status, recovery);
+          if (verified) recovery.append(button("下载已验证的持久化主库",
+            () => downloadJSON(verified.filename, verified.raw)));
+        }), status, recovery);
+      }
     }
-    const close = button("×", () => target.replaceChildren());
-    close.setAttribute("aria-label", "关闭提示");
-    target.appendChild(
-      el("div", { class: "banner banner-" + kind }, [body, close])
-    );
+    const banner = el("div", { class: "banner banner-" + kind }, [body]);
+    const close = button(verificationPending ? "确认已核对" : "×", () => banner.remove());
+    if (!verificationPending) close.setAttribute("aria-label", "关闭提示");
+    banner.append(close);
+    target.append(banner);
   };
 }
 
