@@ -250,7 +250,7 @@ function editEvidence(saved: Evidence[], preferred: CognitiveFunction | undefine
         Object.entries(STRENGTH_LABELS).map(([key, label]) => option(key, key + " · " + label)));
       strength.value = String(row.strength);
       strength.onchange = () => { row.strength = Number(strength.value) as EvidenceStrength; };
-      const reason = el("textarea", { id: `evidence-reason-${i}`, rows: "4" });
+      const reason = el("textarea", { id: `evidence-reason-${i}`, rows: "2" });
       const readReason = readText(reason, row.reasoning);
       const originalReason = row.reasoning;
       reason.oninput = () => {

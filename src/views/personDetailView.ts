@@ -215,6 +215,7 @@ export function renderPersonDetail(
 
   /* ------- 理论视角：荣格八维 ------- */
   const theory = el("section", { id: "person-theory", class: "archive-panel", role: "tabpanel", "aria-labelledby": "theory-tab" }, [
+    el("h3", {}, ["荣格八维模型"]),
     el("p", { class: "model-note" }, ["以下模型根据针对该人物的研究实时计算，只反映当前证据的倾向，不代表这个人本身的固定类型。"]),
     el("a", { class: "btn", href: "#" + personPath + "/new-research?evidence=all" }, ["＋ 添加八维证据"]),
     renderFunctionModel(model, personId),

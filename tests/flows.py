@@ -2016,6 +2016,89 @@ class Flows(unittest.TestCase):
         p.keyboard.press('Control+v')
         expect(field).to_have_value(value, timeout=300)
 
+    def test_v21_evidence_distribution_layout_modes_and_updates(self):
+        d = sample()
+        rows = [dict(function='Se', direction='support', strength=4)] * 12 + [
+            dict(function='Se', direction='against', strength=5),
+            dict(function='Si', direction='against', strength=2),
+            dict(function='Ne', direction='support', strength=1),
+        ]
+        d['analyses'] = [dict(id='r', subjectPersonId='p', subjectLabel='小林',
+                              materialIds=['m1'], traits=[], evidence=rows, **STAMP)]
+        p = self.page(d, '/person/p')
+        p.get_by_role('tab', name='荣格八维').click()
+        original = raw(p)
+        cards = p.locator('.function-card-inner')
+        expect(cards.locator('.fn-name')).to_have_text([
+            'Se · 外倾感觉','Si · 内倾感觉','Ne · 外倾直觉','Ni · 内倾直觉',
+            'Te · 外倾思考','Ti · 内倾思考','Fe · 外倾情感','Fi · 内倾情感'])
+        expect(cards.first).to_contain_text('支持与反证并存')
+        expect(cards.first).to_contain_text('支持 12 条 · 反证 1 条')
+        plot = p.get_by_role('region', name='整体证据分布')
+        expect(plot.get_by_role('img')).to_have_count(8)
+        expect(plot.get_by_role('img', name='Se 外倾感觉，反证 1，支持 12（条）')).to_be_visible()
+        expect(plot.get_by_role('img', name='Si 内倾感觉，反证 1，支持 0（条）')).to_be_visible()
+        expect(plot.get_by_role('img', name='Ne 外倾直觉，反证 0，支持 1（条）')).to_be_visible()
+        expect(plot.get_by_role('img', name='Fi 内倾情感，反证 0，支持 0（条）')).to_be_visible()
+        for width, columns in [(1200,2),(820,2),(390,1),(320,1)]:
+            p.set_viewport_size(dict(width=width,height=820))
+            self.assertEqual(p.locator('.function-list').evaluate('e=>getComputedStyle(e).gridTemplateColumns.split(" ").length'),columns)
+            self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
+        weight = plot.get_by_role('button',name='加权证据')
+        weight.press('Enter')
+        expect(weight).to_have_attribute('aria-pressed','true')
+        se=plot.get_by_role('img',name='Se 外倾感觉，反证 5，支持 48（强度和）')
+        expect(plot.locator('[aria-live]')).to_contain_text('反证 48 ← 0 → 支持 48')
+        self.assertAlmostEqual(se.locator('.against .evidence-bar').evaluate("e=>parseFloat(e.style.width)"),
+                               100*5/48, places=4)
+        self.assertEqual(se.locator('.support .evidence-bar').evaluate("e=>e.style.width"),'100%')
+        self.assertEqual(raw(p),original)
+        cards.first.click()
+        expect(p).to_have_url(self.url+'#/person/p/function/Se')
+        p.goto(self.url+'#/analysis/r/edit')
+        p.select_option('#evidence-strength-0','5')
+        click(p,'保存')
+        p.goto(self.url+'#/person/p')
+        p.get_by_role('tab', name='荣格八维').click()
+        expect(cards.first).to_contain_text('支持 12 条 · 反证 1 条')
+        weight.click()
+        expect(plot.get_by_role('img',name='Se 外倾感觉，反证 5，支持 49（强度和）')).to_be_visible()
+        p.goto(self.url+'#/analysis/r')
+        click(p,'删除研究')
+        click(p,'删除')
+        expect(p).to_have_url(self.url+'#/person/p')
+        p.get_by_role('tab',name='荣格八维').click()
+        expect(plot.locator('[aria-live]')).to_have_text('暂无证据，两侧均为 0。')
+        self.assertEqual(plot.locator('.evidence-bar').evaluate_all("els=>els.map(e=>e.style.width)"),['0%']*16)
+        weight.click()
+        self.assertEqual(plot.locator('.evidence-bar').evaluate_all("els=>els.map(e=>e.style.width)"),['0%']*16)
+        expect(cards.first).to_contain_text('支持 0 条 · 反证 0 条')
+
+    def test_v21_reason_field_grows_and_survives_redraw_and_draft(self):
+        d = sample()
+        d['analyses'] = [dict(id='r', subjectPersonId='p', subjectLabel='小林',
+                              materialIds=['m1'], traits=[], evidence=[
+                                  dict(function='Se',direction='support',strength=3,reasoning='已有理由')], **STAMP)]
+        p = self.page(d,'/analysis/r/edit')
+        field = p.locator('#evidence-reason-0')
+        expect(field).to_have_attribute('rows','2')
+        expect(field).to_have_value('已有理由')
+        self.assertEqual(field.evaluate('e=>getComputedStyle(e).resize'),'vertical')
+        initial = field.evaluate('e=>e.offsetHeight')
+        long_reason = '\n'.join('可反复编辑的理由 '+str(i) for i in range(25))
+        field.fill(long_reason)
+        self.assertGreater(field.evaluate('e=>e.offsetHeight'), initial)
+        self.assertTrue(field.evaluate('e=>e.scrollHeight > e.clientHeight'))
+        p.select_option('#evidence-function-0','Ni')
+        expect(field).to_have_value(long_reason)
+        self.assertGreater(field.evaluate('e=>e.offsetHeight'), initial)
+        self.suspend_for_search(p)
+        click(p,'关闭搜索')
+        expect(field).to_have_value(long_reason)
+        click(p,'保存')
+        expect(p).to_have_url(self.url+'#/analysis/r')
+        self.assertEqual(json.loads(raw(p))['analyses'][0]['evidence'][0]['reasoning'],long_reason)
+
     def test_noema_new_material_and_open_research_from_core_entries(self):
         d = sample()
         d['people'].append(dict(d['people'][0], id='p2', name='合成乙'))

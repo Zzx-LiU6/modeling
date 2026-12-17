@@ -451,3 +451,42 @@ dialog .data-messages { position: static; max-height: none; overflow: visible; m
 .picker-result summary, .recovery-options > summary { cursor: pointer; min-block-size: 44px; align-content: center; }
 .picker-result pre { margin-block: 0 .75rem; }
 .catalog-filters { padding-block: .45rem; }
+
+/* Eight-function model presentation */
+.function-model { margin-block-start: 1rem; }
+.function-model .function-card-inner {
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  grid-template-areas: "name name" "tendency confidence" "evidence counts" "note note";
+  gap: .25rem .6rem;
+  padding: .6rem .75rem;
+  height: 100%;
+}
+.function-card-inner .fn-name { font-family: var(--serif); }
+@media (min-width: 641px) {
+  .function-model .function-list { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+.evidence-distribution { margin-block-end: 1rem; }
+.evidence-distribution .editor-inline-actions { margin-block-end: .6rem; }
+.evidence-distribution [aria-pressed=true] { border-color: var(--primary); background: var(--sidebar); }
+.evidence-plot { list-style: none; margin: 0; padding: 0; }
+.evidence-plot-row {
+  display: grid;
+  grid-template-columns: 1.8rem 3.5em minmax(0,1fr) 3.5em;
+  gap: .3rem;
+  align-items: center;
+  min-height: 1.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.evidence-number { text-align: center; overflow-wrap: anywhere; }
+.evidence-track { position: relative; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); background: var(--sidebar); }
+.evidence-half { height: .7rem; display: flex; }
+.evidence-track::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 50%; width: 1px; background: var(--ink); }
+.evidence-half.against { justify-content: flex-end; }
+.evidence-bar { height: 100%; background: var(--primary); }
+.evidence-half.against .evidence-bar { background: #ad645b; }
+.evidence-reason textarea {
+  field-sizing: content;
+  min-block-size: calc(2lh + 18px);
+  max-block-size: max(calc(2lh + 18px), min(48vh, 24rem));
+  overflow-y: auto;
+}
