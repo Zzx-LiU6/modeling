@@ -29,17 +29,17 @@ export function showWelcomeModal(options: WelcomeModalOptions): void {
   const modal = el("dialog", {
     class: "modal welcome-modal welcome-modal-compact", "aria-labelledby": "welcome-title",
   });
-  modal.appendChild(el("h2", { id: "welcome-title", class: "welcome-title" }, ["Cognitive Model"]));
+  modal.appendChild(el("h2", { id: "welcome-title", class: "welcome-title" }, ["Noema"]));
 
   modal.appendChild(
     el("p", { class: "welcome-lead" }, [
-      "观察一个人，保存发生过的事情，慢慢形成你自己的理解。",
+      el("span", { lang: "en" }, ["Personal Research Workspace"]), " · 个人研究工作台",
     ])
   );
 
   modal.appendChild(
     el("blockquote", { class: "welcome-quote" }, [
-      "You don't need to know what it means before you save it.",
+      "Understanding is always a work in progress.", el("p", {}, ["理解从来不是一个完成时。"]),
     ])
   );
 

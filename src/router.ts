@@ -8,11 +8,11 @@ export type Route =
   | { name: "newPerson" }
   | { name: "editPerson"; personId: string }
   | { name: "personDetail"; personId: string }
-  | { name: "newResearch"; personId: string }
+  | { name: "newResearch"; personId?: string; evidence?: string }
   | { name: "functionDetail"; personId: string; fn: string }
   | { name: "materials" }
   | { name: "researchLibrary" }
-  | { name: "newMaterial" }
+  | { name: "newMaterial"; personId?: string }
   | { name: "editMaterial"; materialId: string }
   | { name: "materialDetail"; materialId: string }
   | { name: "addAnalysis"; materialId: string }
@@ -33,6 +33,7 @@ export function parseHash(hash: string): Route {
 function parsePath(hash: string): Route {
   const raw = hash.replace(/^#/, "") || "/";
   const pathPart = raw.split("?")[0];
+  const query = new URLSearchParams(raw.slice(pathPart.length));
   const parts = pathPart.split("/").filter(Boolean);
 
   if (parts.length === 1 && parts[0] === "people") return { name: "people" };
@@ -45,12 +46,16 @@ function parsePath(hash: string): Route {
   if (parts[0] === "research" && parts.length === 1)
     return { name: "researchLibrary" };
 
+  if (pathPart === "/research/new") return { name: "newResearch" };
+
   if (parts[0] === "person" && parts[1]) {
     const personId = decodeURIComponent(parts[1]);
     if (parts.length === 2) return { name: "personDetail", personId };
     if (parts[2] === "edit") return { name: "editPerson", personId };
-    if (parts[2] === "new-research")
-      return { name: "newResearch", personId };
+    if (parts[2] === "new-research") {
+      const evidence = query.get("evidence");
+      return evidence === null ? { name: "newResearch", personId } : { name: "newResearch", personId, evidence };
+    }
     if (parts[2] === "add-analysis")
       return { name: "newResearch", personId };
     if (parts[2] === "function" && parts[3]) {
@@ -64,7 +69,10 @@ function parsePath(hash: string): Route {
 
   if (parts[0] === "materials") {
     if (parts.length === 1) return { name: "materials" };
-    if (parts[1] === "new") return { name: "newMaterial" };
+    if (parts[1] === "new") {
+      const personId = query.get("person");
+      return personId ? { name: "newMaterial", personId } : { name: "newMaterial" };
+    }
     const materialId = decodeURIComponent(parts[1]);
     if (parts.length === 2) return { name: "materialDetail", materialId };
     if (parts[2] === "edit") return { name: "editMaterial", materialId };

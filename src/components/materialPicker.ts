@@ -8,10 +8,12 @@ interface PickerOptions {
   selected: Set<string>;
   subject(): string | null;
   excluded?: ReadonlySet<string>;
+  separateSelection?: boolean;
+  preferRelated?: boolean;
   onSelection?(count: number): void;
 }
 
-export function materialPicker({ selected, subject, excluded, onSelection }: PickerOptions) {
+export function materialPicker({ selected, subject, excluded, onSelection, separateSelection, preferRelated }: PickerOptions) {
   let page = 1;
   const search = el("input", { id: "picker-search", type: "search", class: "search-input",
     placeholder: "标题、正文、来源或标签" });
@@ -22,6 +24,7 @@ export function materialPicker({ selected, subject, excluded, onSelection }: Pic
   source.append(option("", "全部来源"));
   const count = el("p", { class: "selected-chips-label", "aria-live": "polite" });
   const chips = el("div", { class: "selected-chips", "aria-label": "已选材料" });
+  const selection = el("div", {}, [count, chips]);
   const list = el("div", { class: "material-picker" });
   const previous = el("button", { type: "button", class: "btn" }, ["上一页"]);
   const next = el("button", { type: "button", class: "btn" }, ["下一页"]);
@@ -29,7 +32,7 @@ export function materialPicker({ selected, subject, excluded, onSelection }: Pic
   const pager = el("div", { class: "picker-pages" }, [previous, pageInfo, next]);
   const node = el("div", { class: "material-picker-wrap" }, [
     el("div", { class: "picker-controls" }, [labeled("搜索材料", search), labeled("选材范围", scope), labeled("材料来源", source)]),
-    count, chips, list, pager,
+    ...(separateSelection ? [] : [selection]), list, pager,
   ]);
 
   function renderSelection() {
@@ -76,11 +79,14 @@ export function materialPicker({ selected, subject, excluded, onSelection }: Pic
         else renderSelection();
       };
       const meta = [formatCalendarDate(m.date), m.source, ...m.tags.map(tag => "#" + tag)].filter(Boolean);
-      list.append(el("label", { class: "material-picker-row" }, [
+      const row = el("label", { class: "material-picker-row" }, [
         input, el("span", { class: "material-picker-info" }, [
           el("strong", { class: "material-picker-title" }, [m.title]),
           el("span", { class: "material-picker-meta" }, meta.map(text => el("span", {}, [text]))),
         ]),
+      ]);
+      list.append(el("div", { class: "picker-result" }, [row,
+        el("details", {}, [el("summary", {}, ["查看正文"]), el("pre", { class: "material-panel-content" }, [m.content])]),
       ]));
     }
     previous.hidden = next.hidden = pages === 1;
@@ -94,6 +100,11 @@ export function materialPicker({ selected, subject, excluded, onSelection }: Pic
   search.oninput = source.onchange = scope.onchange = reset;
   previous.onclick = () => { page--; refresh(); };
   next.onclick = () => { page++; refresh(); };
-  refresh();
-  return { node, refresh, reset };
+  function resetSubject() {
+    const id = subject();
+    scope.value = id && store.getMaterialsForPerson(id).length ? "subject" : "all";
+    reset();
+  }
+  if (preferRelated) resetSubject(); else refresh();
+  return { node, refresh, resetSubject, selection };
 }

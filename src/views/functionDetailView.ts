@@ -62,6 +62,8 @@ export function renderFunctionDetail(
   breakdown.appendChild(statItem("反向权重", String(model.againstWeight)));
   breakdown.appendChild(statItem("净权重", String(model.netWeight)));
   breakdown.appendChild(statItem("支持分", String(model.confidenceScore)));
+  header.append(el("a", { class: "btn", href: `#/person/${encodeURIComponent(personId)}/new-research?evidence=${cogFn}` },
+    [`＋ 添加 ${cogFn} 证据`]));
   header.append(stats, el("p", { class: "note" }, ["结果基于当前人工记录的证据，不能作为经过验证的人格测量结论。"]),
     el("details", { class: "calculation-details" }, [el("summary", {}, ["查看计算明细"]), breakdown]));
 

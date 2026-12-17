@@ -15,6 +15,7 @@ export interface ResearchFormOptions {
   presetPersonId?: string;
   presetMaterialId?: string;
   editAnalysisId?: string;
+  evidence?: string;
 }
 
 export function renderResearchForm(container: HTMLElement, options: ResearchFormOptions = {}): void {
@@ -39,9 +40,14 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
   const errors = feedback("research-error");
   form.addEventListener("input", errors.reset);
 
-  const subjectSelect = el("select", { id: "res-subject", "aria-required": "true" },
-    [option("", "请选择研究对象"), ...people.map(p => option(p.id, p.name))]);
-  if (people.length) subjectSelect.value = people[0].id;
+  const related = people.filter(p => material?.personIds.includes(p.id));
+  const other = people.filter(p => !related.includes(p));
+  const subjectSelect = el("select", { id: "res-subject", "aria-required": "true" }, [option("", "请选择研究对象")]);
+  if (related.length) {
+    subjectSelect.append(el("optgroup", { label: "材料相关人物" }, related.map(p => option(p.id, p.name))));
+    if (other.length) subjectSelect.append(el("optgroup", { label: "其他人物" }, other.map(p => option(p.id, p.name))));
+  } else subjectSelect.append(...people.map(p => option(p.id, p.name)));
+  if (related.length === 1) subjectSelect.value = related[0].id;
 
   function subjectId() {
     return editing ? editing.subjectPersonId : person?.id ?? (subjectSelect.value || null);
@@ -61,29 +67,30 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
       el("p", { class: "hint" }, [`${material.title} · ${material.date}`]),
       el("pre", { class: "material-panel-content" }, [material.content]),
     ]);
+    if (!related.length) subject.append(el("p", { class: "hint" }, ["这份材料未关联人物，请选择研究对象。"]));
     subject.append(preview);
   }
 
   const selected = new Set(editing?.materialIds ?? (material ? [material.id] : []));
   const pickerSummary = el("summary");
   const picker = materialPicker({
-    selected, subject: subjectId,
+    selected, subject: subjectId, separateSelection: true, preferRelated: !editing,
     onSelection: count => { pickerSummary.textContent = `选择材料 · 已选 ${count} 份`; },
   });
-  subjectSelect.onchange = picker.reset;
+  subjectSelect.onchange = picker.resetSubject;
   const pickDetails = el("details", { class: "research-picker-details", open: "" }, [pickerSummary, picker.node]);
   const create = el("button", { type: "button", class: "btn" }, ["去材料库新建材料 →"]);
   create.onclick = () => newMaterialForResearch(id => {
     if (id) selected.add(id);
     picker.refresh();
   });
-  const confirm = el("button", { type: "button", class: "btn" }, ["确认选材"]);
+  const confirm = el("button", { type: "button", class: "btn" }, ["完成选材"]);
   confirm.onclick = () => {
     pickDetails.open = false;
     pickDetails.querySelector("summary")?.focus();
   };
   pickDetails.append(el("div", { class: "editor-inline-actions" }, [create, confirm]));
-  const sources = editorSection("关联材料", pickDetails);
+  const sources = editorSection("关联材料", picker.selection, pickDetails);
   if (editing && editing.materialIds.length === 0) {
     sources.prepend(el("p", { class: "editor-note" }, ["此研究目前没有关联材料，仍可维护原有笔记。"]));
   }
@@ -96,19 +103,24 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
   const readInterpretation = readText(interpretation, editing?.interpretation);
 
   const traits = editTraits(editing?.traits ?? []);
-  const evidence = editEvidence(editing?.evidence ?? []);
-  const theory = el("details", { class: "editor-section editor-theory" }, [
-    el("summary", {}, ["可选理论解释"]), evidence.node,
-  ]);
+  const preferred = COGNITIVE_FUNCTIONS.find(fn => fn === options.evidence);
+  const theory = el("details", { class: "editor-theory" }, [el("summary", {}, ["八维证据明细"])]);
+  const evidence = editEvidence(editing?.evidence ?? [], preferred, () => { theory.open = true; });
+  theory.append(evidence.node);
   theory.open = evidence.rows.length > 0;
+  const theorySection = editorSection("荣格八维分析（选填）",
+    el("p", { class: "hint" }, [preferred ? `添加证据时优先选择 ${preferred}。` : "记录支持或反向证据，研究可独立保存。"]),
+    evidence.add, theory);
   form.append(
-    el("div", { class: "editor-columns" }, [
-      el("div", { class: "editor-stack" }, [
-        subject, sources,
-        editorSection("研究笔记", labeled("研究标题", title), labeled("原文摘录", excerpt), labeled("观察与解释", interpretation)),
-        editorSection("人物判断", traits.node),
-      ]),
-      theory,
+    el("div", { class: "editor-stack" }, [
+      subject, sources,
+      editorSection("研究笔记", labeled("研究标题", title), labeled("原文摘录", excerpt),
+        el("p", { class: "hint" }, ["本条摘录为手动记录，尚不支持定位至具体原文片段。"]),
+        labeled("观察、思考及疑问", interpretation)),
+      editorSection("人物特征（选填）",
+        el("p", { class: "hint" }, ["将本次研究形成的人物特征提炼为简短记录，并汇总到人物档案。无需重复填写研究笔记中的全部内容。"]),
+        traits.node),
+      theorySection,
     ]),
     errors.node, editorActions(editing ? "保存" : "保存研究", backTo),
   );
@@ -131,7 +143,7 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     }
     const emptyTrait = traits.rows.findIndex(t => !t.name.trim());
     if (emptyTrait >= 0) {
-      errors.show("请填写这条人物判断的名称。", traits.node.querySelector<HTMLInputElement>(`#trait-name-${emptyTrait}`) ?? undefined);
+      errors.show("请填写这条人物特征的名称。", traits.node.querySelector<HTMLInputElement>(`#trait-name-${emptyTrait}`) ?? undefined);
       return;
     }
     const input = values();
@@ -148,11 +160,14 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     }
   }, () => [["analyses", editing?.id], ["people", subjectId()], ["materials", material?.id],
     ...[...new Set([...(editing?.materialIds ?? []), ...selected])].map(id => ["materials", id] as const),
-  ], [subjectSelect, picker.node, create]);
+  ], [subjectSelect, picker.node, picker.selection, create]);
 
   container.append(renderLayout({
-    title: editing ? "编辑研究" : "开始一次研究", content: form, showBack: true, backTo,
+    title: editing ? "编辑研究" : "新建研究", content: form, showBack: true, backTo,
   }));
+  if (options.evidence !== undefined) queueMicrotask(() => {
+    if (form.isConnected) evidence.add.focus();
+  });
 }
 
 function removeRow(label: string, remove: () => void) {
@@ -164,11 +179,11 @@ function removeRow(label: string, remove: () => void) {
 function editTraits(saved: Trait[]) {
   const rows = saved.map(row => ({ ...row }));
   const list = el("div", { class: "editor-repeat-list" });
-  const add = el("button", { type: "button", class: "btn" }, ["＋ 添加人物判断"]);
+  const add = el("button", { type: "button", class: "btn" }, ["＋ 添加人物特征"]);
   function draw() {
     list.replaceChildren(...rows.map((row, i) => {
-      const name = el("input", { id: `trait-name-${i}`, maxlength: "80", "aria-required": "true" });
-      const description = el("input", { id: `trait-description-${i}`, maxlength: "500" });
+      const name = el("input", { id: `trait-name-${i}`, maxlength: "80", placeholder: "如：重视独立判断", "aria-required": "true" });
+      const description = el("input", { id: `trait-description-${i}`, maxlength: "500", placeholder: "说明这一特征的依据、适用情境及局限。" });
       const readName = readText(name, row.name, "");
       const readDescription = readText(description, row.description);
       const originalDescription = row.description;
@@ -178,9 +193,9 @@ function editTraits(saved: Trait[]) {
         row.description = value === originalDescription ? originalDescription : value || undefined;
       };
       return el("fieldset", { class: "trait-row editor-repeat" }, [
-        el("legend", {}, [`判断 ${i + 1}`]),
+        el("legend", {}, [`特征 ${i + 1}`]),
         labeled("名称（必填）", name), labeled("描述", description),
-        removeRow(`移除判断 ${i + 1}`, () => { rows.splice(i, 1); draw(); add.focus(); }),
+        removeRow(`移除特征 ${i + 1}`, () => { rows.splice(i, 1); draw(); add.focus(); }),
       ]);
     }));
   }
@@ -193,11 +208,11 @@ function editTraits(saved: Trait[]) {
   return { rows, node: el("div", { class: "editor-repeat-wrap" }, [list, add]) };
 }
 
-function editEvidence(saved: Evidence[]) {
+function editEvidence(saved: Evidence[], preferred: CognitiveFunction | undefined, reveal: () => void) {
   const rows = saved.map(row => ({ ...row }));
   const list = el("div", { class: "editor-repeat-list" });
   const note = el("p", { class: "editor-note" });
-  const add = el("button", { type: "button", class: "btn" }, ["＋ 添加认知功能判断"]);
+  const add = el("button", { type: "button", class: "btn" }, ["＋ 添加八维证据"]);
   const originalCounts = evidenceCounts(saved);
   function draw() {
     const counts = evidenceCounts(rows);
@@ -206,12 +221,14 @@ function editEvidence(saved: Evidence[]) {
     note.textContent = duplicates.length
       ? `历史重复证据（${duplicates.map(([fn, count]) => fn + " × " + count).join("、")}）逐条保留并参与计权。可单独编辑或移除。`
       : "";
-    const next = COGNITIVE_FUNCTIONS.find(fn => !counts.has(fn))
+    const next = (preferred && !counts.has(preferred) ? preferred : undefined)
+      ?? COGNITIVE_FUNCTIONS.find(fn => !counts.has(fn))
       ?? COGNITIVE_FUNCTIONS.find(fn => (counts.get(fn) ?? 0) < evidenceLimit(originalCounts, fn));
     add.disabled = next === undefined;
     add.title = add.disabled ? "认知功能证据均已达到上限" : "";
     add.onclick = () => {
       if (!next) return;
+      reveal();
       rows.push({ function: next, direction: "support", strength: 3 });
       draw();
       list.querySelector<HTMLSelectElement>(`#evidence-function-${rows.length - 1}`)?.focus();
@@ -249,5 +266,5 @@ function editEvidence(saved: Evidence[]) {
     }));
   }
   draw();
-  return { rows, node: el("div", { class: "editor-repeat-wrap" }, [note, list, add]) };
+  return { rows, add, node: el("div", { class: "editor-repeat-wrap" }, [note, list]) };
 }

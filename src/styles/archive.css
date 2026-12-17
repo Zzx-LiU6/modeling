@@ -427,3 +427,27 @@ dialog .data-messages { position: static; max-height: none; overflow: visible; m
 .session-draft-list p { margin: 4px 0; color: var(--text-muted); }
 .session-draft-list button { margin-inline-end: 8px; }
 .session-draft-dialog { overflow-wrap: anywhere; }
+
+/* Noema workspace finishing touches */
+.brand-mark { font: 600 26px Georgia, serif; }
+.mobile-brand { display: none; }
+@media (max-width: 640px) {
+  .mobile-brand { display: inline-grid; vertical-align: middle; width: 44px; height: 44px; text-decoration: none; }
+  .mobile-brand + h1 { display: inline; margin-inline-start: .45rem; }
+}
+.success-toast {
+  position: fixed; z-index: 100; inset-inline-end: 1rem; inset-block-end: 1rem;
+  max-width: min(28rem, calc(100vw - 2rem)); margin: 0;
+}
+@media (max-width: 640px) {
+  .success-toast { inset-block-end: calc(4.5rem + env(safe-area-inset-bottom)); }
+  body:has(.archive-edit-mode) .success-toast { inset-block-end: calc(5.5rem + env(safe-area-inset-bottom)); }
+}
+.material-reading { max-width: 88ch; margin-inline: auto; }
+.material-meta { border-block: 1px solid var(--border-strong); padding-block: .6rem; }
+.material-meta .detail-facts { gap: .3rem .8rem; }
+[data-focused=true] .material-meta { display: none; }
+.picker-result details { padding-inline: 1rem; }
+.picker-result summary, .recovery-options > summary { cursor: pointer; min-block-size: 44px; align-content: center; }
+.picker-result pre { margin-block: 0 .75rem; }
+.catalog-filters { padding-block: .45rem; }

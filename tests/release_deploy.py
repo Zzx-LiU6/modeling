@@ -54,7 +54,7 @@ def run(candidate, rollback, legacy):
                 current = page.evaluate('k=>localStorage.getItem(k)',KEY)
                 assert json.loads(current) == data
                 with page.expect_download() as downloaded:
-                    page.get_by_role('button',name='导出 JSON',exact=True).click()
+                    page.get_by_role('button',name='导出备份',exact=True).click()
                 assert json.loads(downloaded.value.path().read_bytes()) == data
                 page.goto(url+'candidate/#/materials/m1')
                 page.locator('h1').get_by_text('m1',exact=True).wait_for()

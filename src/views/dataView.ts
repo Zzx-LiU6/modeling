@@ -31,17 +31,16 @@ export function renderData(container: HTMLElement) {
     ]),
   ]);
   const actions = el("div", { class: "home-actions" });
-  const exportBtn = el("button", { class: "btn btn-primary" }, ["导出 JSON"]);
+  const exportBtn = el("button", { class: "btn btn-primary" }, ["导出备份"]);
   exportBtn.addEventListener("click", () => {
     const verified = readFormalSnapshot(readStatus, recovery);
     if (verified) downloadJSON(verified.filename, verified.raw);
   });
   actions.appendChild(exportBtn);
-  const oldExport = el("button", { class: "btn", type: "button" }, ["下载本页旧快照"]);
+  const oldExport = el("button", { class: "btn", type: "button" }, ["当前标签页副本"]);
   oldExport.onclick = () => downloadJSON(snapshotFilename("tab-snapshot"), tabRaw ?? exportAppData(data));
-  actions.append(oldExport);
 
-  const importBtn = el("button", { class: "btn" }, ["导入 JSON"]);
+  const importBtn = el("button", { class: "btn" }, ["导入备份"]);
   const fileInput = el("input", {
     type: "file",
     accept: ".json,application/json",
@@ -94,7 +93,7 @@ export function renderData(container: HTMLElement) {
 
   const current = el("section", { class: "archive-panel" }, [
     el("h2", {}, ["当前资料库"]),
-    el("p", {}, ["导出 JSON 会重新读取并校验实际主库。本页旧快照是加载到当前标签页的数据。文件包含私人资料，请另存离线副本。"]),
+    el("p", {}, ["导出备份会读取并校验最新已保存资料库。文件包含私人资料，请另存离线副本。"]),
     el("p", {}, ["导入会先校验并预览变化。确认后将整库替换，替换前会保留已有主库原件。"]),
     actions, readStatus, recovery,
   ]);
@@ -104,12 +103,13 @@ export function renderData(container: HTMLElement) {
   ]);
   if (originals?.length) appendBackups(history, originals);
   else history.append(el("p", { class: "archive-empty" }, [originals ? "暂无可读原件。" : "无法读取本地原件列表。"]));
-  const pending = el("section", { class: "archive-panel" }, [
-    el("h2", {}, ["本次提交的候选副本"]),
+  const advanced = el("details", { class: "archive-panel recovery-options" }, [
+    el("summary", {}, ["高级数据恢复选项"]),
+    el("p", {}, ["当前标签页副本下载本页加载的数据，可能不是最新版本。"]), oldExport, history,
     el("p", {}, ["保存失败或回读无法确认时，可从错误提示下载尝试提交的内容。若提示结果待核对，请先保存副本，再重新读取并检查实际资料库。"]),
   ]);
   container.append(renderLayout({ title: "数据管理", showBack: true, content:
-    el("div", { class: "detail-stack" }, [overview, el("div", { class: "detail-columns" }, [current, history]), pending]) }));
+    el("div", { class: "detail-stack" }, [overview, current, ...(!originals ? [el("p", { class: "editor-note", role: "status" }, ["无法读取本地原件列表。"])] : []), advanced]) }));
 }
 
 function statistics(className: string, rows: [string, string | number][]) {

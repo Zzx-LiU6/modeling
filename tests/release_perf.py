@@ -254,7 +254,7 @@ def round_trip(browser, url, data, serialized, with_quota):
         current = json.loads(page.evaluate('k=>localStorage.getItem(k)',KEY))
         t = perf_counter()
         with page.expect_download() as downloaded:
-            page.get_by_role('button',name='导出 JSON',exact=True).click()
+            page.get_by_role('button',name='导出备份',exact=True).click()
         payload = downloaded.value.path().read_bytes()
         samples['download'] = dict(driverMs=(perf_counter()-t)*1000, bytes=len(payload))
         assert json.loads(payload) == current

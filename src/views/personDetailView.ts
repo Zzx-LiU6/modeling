@@ -65,21 +65,26 @@ export function renderPersonDetail(
   pin.onclick = () => { void store.togglePersonPin(personId); };
 
 
+  const addMaterial = () => {
+    const button = el("button", { class: "btn", type: "button" }, ["添加材料"]);
+    button.onclick = () => navigate(`/materials/new?person=${encodeURIComponent(personId)}`);
+    return button;
+  };
+  const personPath = `/person/${encodeURIComponent(personId)}`;
   const editBtn = el("button", { class: "btn" }, ["编辑人物"]);
   editBtn.addEventListener("click", () =>
     navigate(`/person/${encodeURIComponent(personId)}/edit`)
   );
-  infoActions.appendChild(editBtn);
 
   const newResearchBtn = el(
     "button",
     { class: "btn btn-primary" },
-    ["开始一次研究"]
+    ["新建研究"]
   );
   newResearchBtn.addEventListener("click", () =>
     navigate(`/person/${encodeURIComponent(personId)}/new-research`)
   );
-  infoActions.appendChild(newResearchBtn);
+  infoActions.append(addMaterial(), newResearchBtn, editBtn);
 
   const deleteBtn = el(
     "button",
@@ -109,7 +114,7 @@ export function renderPersonDetail(
       danger: true,
       onConfirm: async stillHere => {
         if (!await store.deletePerson(personId)) return;
-        if (!stillHere()) { store.setNotice(`已保存。已删除人物「${person.name}」。`); return; }
+        if (!stillHere()) { store.setSuccess(`已保存。已删除人物「${person.name}」。`); return; }
         navigate("/people");
       },
     });
@@ -153,14 +158,14 @@ export function renderPersonDetail(
   const statsSection = el("section", { class: "person-stats" });
   statsSection.appendChild(statItem("材料", String(stats.materialCount)));
   statsSection.appendChild(statItem("研究", String(stats.analysisCount)));
-  statsSection.appendChild(statItem("人物判断", String(stats.traitCount)));
+  statsSection.appendChild(statItem("人物特征", String(stats.traitCount)));
   statsSection.appendChild(statItem("八维证据", String(stats.evidenceCount)));
 
 
   /* ------- 相关材料（折叠） ------- */
   const overview = el("div", { id: "person-overview", role: "tabpanel", "aria-labelledby": "overview-tab" });
   const materialsPanel = el("div", { id: "person-materials", role: "tabpanel", "aria-labelledby": "materials-tab" },
-    [renderPersonMaterialsSection(personMaterials)]);
+    [el("div", { class: "library-top" }, [addMaterial()]), renderPersonMaterialsSection(personMaterials)]);
 
   /* ------- 我的研究 ------- */
   const researchSection = el("section", { class: "person-research archive-panel" });
@@ -211,11 +216,12 @@ export function renderPersonDetail(
   /* ------- 理论视角：荣格八维 ------- */
   const theory = el("section", { id: "person-theory", class: "archive-panel", role: "tabpanel", "aria-labelledby": "theory-tab" }, [
     el("p", { class: "model-note" }, ["以下模型根据针对该人物的研究实时计算，只反映当前证据的倾向，不代表这个人本身的固定类型。"]),
+    el("a", { class: "btn", href: "#" + personPath + "/new-research?evidence=all" }, ["＋ 添加八维证据"]),
     renderFunctionModel(model, personId),
   ]);
   const tabs = el("div", { class: "person-tabs", role: "tablist", "aria-label": "人物详情" });
   const panels = [overview, materialsPanel, theory];
-  const tabLabels = ["研究概览", "关联材料", "认知功能"];
+  const tabLabels = ["研究概览", "关联材料", "荣格八维"];
   function selectTab(selected: number) {
     state.tab = selected;
     panels.forEach((panel, i) => {
@@ -395,7 +401,7 @@ interface TraitEntry {
 
 function renderTraitSection(analyses: Analysis[]): HTMLElement {
   const section = el("section", { class: "person-traits-section archive-panel" });
-  section.appendChild(el("h3", {}, ["判断摘记"]));
+  section.appendChild(el("h3", {}, ["人物特征"]));
 
   const entries: TraitEntry[] = [];
   for (const a of analyses) {
@@ -413,7 +419,7 @@ function renderTraitSection(analyses: Analysis[]): HTMLElement {
   if (entries.length === 0) {
     section.appendChild(
       el("p", { class: "empty" }, [
-        "还没有形成人物判断。当你对多份材料形成相对稳定的判断时，可以记录下来。",
+        "还没有记录人物特征。",
       ])
     );
     return section;
@@ -421,7 +427,7 @@ function renderTraitSection(analyses: Analysis[]): HTMLElement {
 
   section.appendChild(
     el("p", { class: "model-note" }, [
-      "判断记录来自下列研究。",
+      "人物特征来自下列研究。",
     ])
   );
 

@@ -64,7 +64,7 @@ export class Store {
   private addition?: Addition & { before: AppData; after: AppData };
   private busy = false;
   private listeners = new Set<Listener>();
-  onMessage?: (kind: "error" | "notice", message: string, draft?: AppData, verificationPending?: true) => void;
+  onMessage?: (kind: "error" | "notice" | "success", message: string, draft?: AppData, verificationPending?: true) => void;
   onBusy?: (busy: boolean) => void;
 
   constructor() {
@@ -114,6 +114,10 @@ export class Store {
     this.onMessage?.("notice", message);
   }
 
+  setSuccess(message: string): void {
+    this.onMessage?.("success", message);
+  }
+
   reportImportConflict(candidate: AppData): void {
     this.onMessage?.("error", "导入冲突。主库在预览后已变化，请保存候选副本并重新核对。", candidate);
   }
@@ -159,7 +163,7 @@ export class Store {
       const message = operation === "import" ? "导入成功。" :
         operation === "migration" ? "原件已备份，迁移成功。" :
         redraw ? "已保存。" : "人物已保存并选中，材料尚未保存。";
-      this.onMessage?.("notice", message);
+      this.onMessage?.(operation === "edit" && redraw ? "success" : "notice", message);
       if (redraw) for (const listener of this.listeners) listener();
       return true;
     } finally {

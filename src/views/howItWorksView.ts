@@ -17,8 +17,8 @@ export function renderHowItWorks(container: HTMLElement): void {
   const content = el("div", { class: "guide detail-stack" }, [
     el("section", { class: "archive-panel" }, [
       el("h2", {}, ["从材料开始"]),
-      el("p", {}, ["Cognitive Model 用于归档和研究。先保存发生过的事情，再逐步形成对人物的理解。"]),
-      steps,
+      el("p", {}, ["Noema 是以人物研究为中心的个人研究工作台。可以从人物档案、材料库或研究库开始。"]),
+      steps, el("blockquote", {}, ["理解从来不是一个完成时。"]),
     ]),
     el("section", { class: "archive-panel" }, [
       el("h2", {}, ["可选的理论视角"]),

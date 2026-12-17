@@ -8,7 +8,7 @@ import { showPersonQuickCreate } from "../components/modal";
 import { changedFields, editorActions, editorSection, feedback, labeled, readText } from "../components/editorFields";
 import { PERSON_TYPE_LABELS } from "../types/enums";
 
-export interface MaterialFormOptions { editMaterialId?: string }
+export interface MaterialFormOptions { editMaterialId?: string; presetPersonId?: string }
 
 export function renderMaterialForm(container: HTMLElement, options: MaterialFormOptions = {}): void {
   clear(container);
@@ -20,7 +20,9 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
     }));
     return;
   }
-  const backTo = editing ? `/materials/${encodeURIComponent(editing.id)}` : "/materials";
+  const preset = options.presetPersonId && store.getPerson(options.presetPersonId);
+  const backTo = editing ? `/materials/${encodeURIComponent(editing.id)}`
+    : preset ? `/person/${encodeURIComponent(preset.id)}` : "/materials";
   const title = el("input", { id: "mat-title", maxlength: "120", "aria-required": "true" });
   const readTitle = readText(title, editing?.title, "");
   const content = el("textarea", { id: "mat-content", rows: "14", "aria-required": "true" });
@@ -37,7 +39,7 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
   };
   date.addEventListener("input", updateDateHelp);
   updateDateHelp();
-  const people = personPicker(editing?.personIds ?? []);
+  const people = personPicker(editing?.personIds ?? (preset ? [preset.id] : []));
   const tags = tagEditor(editing?.tags ?? []);
   const errors = feedback("material-error");
   const metadata = editorSection("归档信息",
@@ -169,23 +171,37 @@ function tagEditor(initial: string[]) {
     recordedGroup.hidden = recorded.length === 0;
     suggestions.hidden = hints.childElementCount === 0;
   }
-  const add = el("button", { class: "btn", type: "button" }, ["添加为单个标签"]);
-  function addExact() {
-    if (!input.value.trim()) return;
-    recorded.push(input.value);
+  const add = el("button", { class: "btn", type: "button" }, ["添加标签"]);
+  const exact = el("button", { class: "btn", type: "button" }, ["原样添加为单个标签"]);
+  let composing = false;
+  function addTags(tags: string[]) {
+    if (composing || !tags.length) return;
+    recorded.push(...tags);
     input.value = "";
     draw();
     input.focus();
   }
-  add.onclick = addExact;
-  input.oninput = draw;
+  add.onclick = () => addTags(split(input.value));
+  exact.onclick = () => addTags(input.value.trim() ? [input.value] : []);
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; draw(); });
+  input.oninput = () => { if (!composing) draw(); };
+  input.onpaste = event => {
+    const text = event.clipboardData?.getData("text/plain");
+    if (composing || !text || !/[,，]/.test(text)) return;
+    event.preventDefault();
+    addTags(split(input.value.slice(0, input.selectionStart ?? 0) + text + input.value.slice(input.selectionEnd ?? 0)));
+  };
   input.onkeydown = event => {
-    if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); addExact(); }
+    if (event.key === "Enter" && !composing && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      addTags(split(input.value));
+    }
   };
   draw();
   return { values, node: el("div", { class: "editor-tags" }, [
     recordedGroup, labeled("新增标签", input),
-    el("p", { id: "tags-help", class: "hint" }, ["保存时用逗号分隔。含逗号的标签可按原样添加为单个标签。"]),
-    add, suggestions,
+    el("p", { id: "tags-help", class: "hint" }, ["逗号可分隔多个标签。含逗号的单个标签请选择原样添加。"]),
+    el("div", { class: "editor-inline-actions" }, [add, exact]), suggestions,
   ]) };
 }

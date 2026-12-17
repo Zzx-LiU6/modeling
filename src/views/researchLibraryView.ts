@@ -40,9 +40,12 @@ export function renderResearchLibrary(container: HTMLElement): void {
       && ((!selected.has("function") && !selected.has("direction"))
         || row.evidence.some(e => selected.any("function", e.function) && selected.any("direction", e.direction))),
     card: renderResearchCard, listClass: "rl-list", unit: "条研究",
-    empty: "还没有研究。可从人物或材料详情开始。",
+    empty: "还没有研究。",
   });
-  container.append(renderLayout({ title: "研究库", contextualBack: true, backTo: "/", content }));
+  const create = el("button", { class: "btn btn-primary", type: "button" }, ["＋ 新建研究"]);
+  create.onclick = () => navigate("/research/new");
+  container.append(renderLayout({ title: "研究库", contextualBack: true, backTo: "/", content:
+    el("div", {}, [el("div", { class: "library-top" }, [create]), content]) }));
 }
 
 function renderResearchCard(a: Analysis, date: string): HTMLElement {

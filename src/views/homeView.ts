@@ -43,13 +43,16 @@ export function renderHome(container: HTMLElement): void {
   const materials = recent(data.materials.map(m => ({ ...m, stamp: m.createdAt })), "/materials/", 2, "还没有原始材料。");
   const studies = recent(data.analyses.map(a => ({ ...a, stamp: a.updatedAt })), "/analysis/", 3, "还没有研究记录。");
   const left = el("div", { class: "archive-column" }, [
-    section("人物档案", people.childElementCount ? people : link("新建人物", "/new"), "/people"),
+    section("人物档案", people.childElementCount ? people : el("p", { class: "archive-empty" }, ["暂无人物档案。"]), "/people"),
     section("最近收录的材料", materials, "/materials"),
   ]);
   const right = el("div", { class: "archive-column" }, [
     section("最近更新的研究", studies, "/research"), section("数据管理", link("管理备份与恢复", "/data", "detail-link")),
   ]);
-  content.append(stats, el("div", { class: "archive-columns" }, [left, right]));
+  content.append(el("div", { class: "home-actions" }, [
+    link("＋ 新建人物", "/new", "btn"),
+    link("＋ 新建研究", "/research/new", "btn"),
+  ]), stats, el("div", { class: "archive-columns" }, [left, right]));
   container.append(renderLayout({ title: "研究工作台", content, headerAction: {
     label: "＋ 新建材料", title: "新建材料", onClick: () => navigate("/materials/new"),
   }}));

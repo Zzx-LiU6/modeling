@@ -39,8 +39,8 @@ function navigation() {
     researchDetail: "/research", editResearch: "/research", addMaterialsToResearch: "/research",
     search: "/search", data: "/data", more: "/more", howItWorks: "/how-it-works", notFound: "",
   }[routes.name];
-  nav.append(el("a", { class: "archive-brand", href: "#/", "aria-label": "Cognitive Model 首页" }, [
-    el("span", { class: "brand-mark" }, ["CM"]), el("span", {}, ["Cognitive Model"]),
+  nav.append(el("a", { class: "archive-brand", href: "#/", "aria-label": "Noema 首页" }, [
+    el("span", { class: "brand-mark" }, ["N"]), el("span", {}, ["Noema"]),
   ]));
   for (const [path, title, short, icon] of destinations) {
     const item = el("a", { href: "#" + path, class: "archive-destination nav-" + icon, title, "aria-label": title }, [
@@ -73,6 +73,7 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
   }
 
   const titleWrap = el("div", { class: "app-title-wrap" });
+  titleWrap.append(el("a", { class: "brand-mark mobile-brand", href: "#/", "aria-label": "Noema 首页" }, ["N"]));
   titleWrap.appendChild(el("h1", { tabindex: "-1", class: ["app-title", options.titleClass].filter(Boolean).join(" ") }, [options.title]));
   if (options.subtitle) {
     titleWrap.appendChild(

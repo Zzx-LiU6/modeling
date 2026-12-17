@@ -39,7 +39,7 @@ export function renderMaterialDetail(
   const addBtn = el(
     "button",
     { class: "btn btn-primary btn-add-analysis", type: "button" },
-    ["＋ 开始一次研究"]
+    ["＋ 新建研究"]
   );
   addBtn.addEventListener("click", () =>
     navigate(`/materials/${encodeURIComponent(materialId)}/add-analysis`)
@@ -73,7 +73,7 @@ export function renderMaterialDetail(
       danger: true,
       onConfirm: async stillHere => {
         if (!await store.deleteMaterial(materialId)) return;
-        if (!stillHere()) { store.setNotice(`已保存。已删除材料《${material.title}》。`); return; }
+        if (!stillHere()) { store.setSuccess(`已保存。已删除材料《${material.title}》。`); return; }
         navigate("/materials");
       },
     });
@@ -82,7 +82,7 @@ export function renderMaterialDetail(
   head.appendChild(actions);
   content.appendChild(head);
 
-  const index = el("section", { class: "archive-panel" }, [el("h3", {}, ["材料索引"])]);
+  const index = el("section", { class: "material-meta", "aria-label": "材料信息" });
   const facts = el("dl", { class: "detail-facts" }, [
     el("dt", {}, ["来源"]), el("dd", {}, [material.source || "未填写"]),
     el("dt", {}, ["发生日期"]), el("dd", {}, [el("time", { datetime: material.date }, [formatCalendarDate(material.date)])]),
@@ -114,7 +114,7 @@ export function renderMaterialDetail(
   if (analyses.length === 0) {
     analysisSection.appendChild(
       el("div", { class: "empty-soft" }, [
-        "还没有研究引用这份材料。点「＋ 开始一次研究」开始。",
+        "还没有研究引用这份材料。点「＋ 新建研究」开始。",
       ])
     );
   } else {
@@ -124,8 +124,8 @@ export function renderMaterialDetail(
       );
     }
   }
-  const aside = el("aside", { class: "detail-stack reading-aside", "aria-label": "材料索引与引用" }, [index, analysisSection]);
-  content.append(el("div", { class: "detail-columns" }, [panel, aside]));
+  analysisSection.classList.add("reading-aside");
+  content.append(el("div", { class: "detail-stack material-reading" }, [index, panel, analysisSection]));
   const label = () => state.focused ? "退出专注" : "专注阅读";
   const layout = renderLayout({
     title: material.title,

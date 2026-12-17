@@ -123,13 +123,13 @@ export function mountMessages(app: HTMLElement) {
   const pending = el("div");
   const error = el("div");
   const alerts = el("div", { role: "alert", "aria-atomic": "true" }, [pending, error]);
-  const notice = el("div", { role: "status", "aria-atomic": "true" });
+  const notice = el("div", { id: "app-notice", role: "status", "aria-atomic": "true" });
   const region = el("div", { class: "data-messages" }, [alerts, notice]);
   app.before(region);
   if (typeof ResizeObserver === "function") new ResizeObserver(() => {
     document.documentElement.style.setProperty("--message-height", (region.closest("dialog") ? 0 : region.offsetHeight) + "px");
   }).observe(region);
-  app.addEventListener("input", () => notice.replaceChildren());
+  let dismissSuccess: number | undefined;
   if (!canWrite()) {
     region.prepend(el("div", { class: "banner banner-error" }, [
       "当前环境不支持 Web Locks，已禁止本地写入。可查看和导出。请在 HTTPS 或 localhost 上使用支持 Web Locks 的浏览器。",
@@ -150,6 +150,7 @@ export function mountMessages(app: HTMLElement) {
   store.onMessage = (kind, message, draft, verificationPending) => {
     error.replaceChildren();
     notice.replaceChildren();
+    window.clearTimeout(dismissSuccess);
     const target = verificationPending ? pending : kind === "error" ? error : notice;
     const body = el("div", {}, [message]);
     if (draft) {
@@ -170,11 +171,12 @@ export function mountMessages(app: HTMLElement) {
         }), status, recovery);
       }
     }
-    const banner = el("div", { class: "banner banner-" + kind }, [body]);
+    const banner = el("div", { class: kind === "success" ? "banner banner-notice success-toast" : "banner banner-" + kind }, [body]);
     const close = button(verificationPending ? "确认已核对" : "×", () => banner.remove());
     if (!verificationPending) close.setAttribute("aria-label", "关闭提示");
     banner.append(close);
     target.append(banner);
+    if (kind === "success") dismissSuccess = window.setTimeout(() => banner.remove(), 3000);
   };
 }
 

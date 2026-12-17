@@ -76,7 +76,7 @@ export function renderResearchDetail(
       danger: true,
       onConfirm: async stillHere => {
         if (!await store.deleteAnalysis(analysisId)) return;
-        if (!stillHere()) { store.setNotice(`已保存。已删除研究《${analysis.title || "未命名研究"}》。`); return; }
+        if (!stillHere()) { store.setSuccess(`已保存。已删除研究《${analysis.title || "未命名研究"}》。`); return; }
         if (analysis.subjectPersonId) {
           navigate(`/person/${encodeURIComponent(analysis.subjectPersonId)}`);
         } else {
@@ -195,7 +195,7 @@ export function renderResearchDetail(
   if (analysis.excerpt) {
     const sec = el("section", { class: "research-detail-section archive-panel" });
     sec.appendChild(el("h3", {}, ["摘录"]));
-    sec.append(el("p", { class: "archive-empty" }, ["原文位置未绑定。摘录属于本条研究，未指定出自哪份材料。"]));
+    sec.append(el("p", { class: "archive-empty" }, ["本条摘录为手动记录，尚不支持定位至具体原文片段。"]));
     sec.appendChild(
       el("blockquote", { class: "rn-excerpt" }, [analysis.excerpt])
     );
@@ -215,7 +215,7 @@ export function renderResearchDetail(
   /* 人物判断 */
   if (analysis.traits.length > 0) {
     const traitSection = el("section", { class: "research-detail-section archive-panel" });
-    traitSection.appendChild(el("h3", {}, ["人物判断"]));
+    traitSection.appendChild(el("h3", {}, ["人物特征"]));
     const list = el("div", { class: "rn-traits" });
     for (const t of analysis.traits) {
       const traitEl = el("div", { class: "rn-trait" });
@@ -231,7 +231,7 @@ export function renderResearchDetail(
     primary.appendChild(traitSection);
   }
 
-  const theory = el("details", { class: "archive-panel research-theory" }, [el("summary", {}, ["可选理论解释"])]);
+  const theory = el("details", { class: "archive-panel research-theory" }, [el("summary", {}, ["荣格八维分析"])]);
   theory.open = analysis.evidence.length > 0;
   if (!analysis.evidence.length) theory.append(el("p", { class: "archive-empty" }, ["暂无理论证据。"]));
   for (const e of analysis.evidence) {

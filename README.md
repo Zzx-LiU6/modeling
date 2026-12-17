@@ -1,10 +1,14 @@
-# 🧠 Cognitive Model
+# Noema
 
-> Collect what happened first. Interpret it later.
+Personal Research Workspace · 个人研究工作台
+
+> Understanding is always a work in progress.
+> 理解从来不是一个完成时。
 
 A personal research tool for collecting raw materials, observing people over time, and building evolving models of how they think.
 
-**Online:** https://cognitivemodel.pages.dev  
+**Online:** https://noemary.pages.dev/
+
 **Source:** https://github.com/Zzx-LiU6/modeling
 
 ---
@@ -19,7 +23,7 @@ But real-world observation rarely works that way.
 
 When studying a person, I may first encounter a conversation, an interview answer, a small behavioral detail, or something they said months ago. The meaning of that material may not be obvious at the time. Only after collecting more material can a pattern begin to emerge.
 
-So Cognitive Model follows a different direction:
+So Noema follows a different direction:
 
 ```text
 Material → Observation → Pattern → Model → Theory
@@ -150,7 +154,7 @@ A short welcome flow and a 6-step interactive example help new users understand 
 
 Screenshots will be added here.
 
-In the meantime, you can try the live version: https://cognitivemodel.pages.dev
+In the meantime, you can try the live version: https://noemary.pages.dev/
 
 <!--
 ![Person Research Archive](./screenshots/person.png)
@@ -316,7 +320,7 @@ Optional cloud synchronization or cross-device storage could be considered if it
 
 ## Data & Privacy
 
-Cognitive Model is designed as a local-first application.
+Noema is designed as a local-first application.
 
 Your research materials are stored in the browser rather than uploaded to a backend service.
 

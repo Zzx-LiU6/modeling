@@ -42,7 +42,7 @@ function render(route: Route): void {
 
   /* 旧路由的客户端 redirect */
   const rawHash = window.location.hash.replace(/^#/, "");
-  if (route.name === "newResearch" && /^\/person\/[^/]+\/add-analysis(\?|$)/.test(rawHash)) {
+  if (route.name === "newResearch" && route.personId && /^\/person\/[^/]+\/add-analysis(\?|$)/.test(rawHash)) {
     const pid = route.personId;
     redirect(`/person/${encodeURIComponent(pid)}/new-research`);
     return;
@@ -77,7 +77,7 @@ function render(route: Route): void {
       renderPersonDetail(app!, route.personId);
       break;
     case "newResearch":
-      renderResearchForm(app!, { presetPersonId: route.personId });
+      renderResearchForm(app!, { presetPersonId: route.personId, evidence: route.evidence });
       break;
     case "functionDetail":
       renderFunctionDetail(app!, route.personId, route.fn);
@@ -89,7 +89,7 @@ function render(route: Route): void {
       renderResearchLibrary(app!);
       break;
     case "newMaterial":
-      renderMaterialForm(app!);
+      renderMaterialForm(app!, { presetPersonId: route.personId });
       break;
     case "editMaterial":
       renderMaterialForm(app!, { editMaterialId: route.materialId });

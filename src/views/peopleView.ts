@@ -52,7 +52,7 @@ export function renderPeople(container: HTMLElement): void {
   const types = new Set(data.people.map(person => person.type));
   const add = el("button", { class: "btn btn-primary", type: "button" }, ["新建人物"]);
   add.onclick = () => navigate("/new");
-  const content = el("div", { class: "view-home" }, [add, renderLibrary<PersonRow>({
+  const content = el("div", { class: "view-home" }, [el("div", { class: "library-top" }, [add]), renderLibrary<PersonRow>({
     items: [...byId.values()], searchLabel: "搜索人物",
     sort: options.map(option => ({ ...option, compare: (a, b) =>
       Number(!!b.person.pinned) - Number(!!a.person.pinned)
