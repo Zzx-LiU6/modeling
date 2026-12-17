@@ -1710,6 +1710,283 @@ class Flows(unittest.TestCase):
                 material = json.loads(raw(p))['materials'][-1]
                 self.assertEqual((material['personIds'],material['content']),([person['id']],'整个材料原文\n第二行'))
 
+    def suspend_for_search(self, p):
+        p.get_by_role('link', name='全局搜索', exact=True).filter(visible=True).first.click()
+        click(p, '保留草稿并搜索')
+        expect(p).to_have_url(self.url + '#/search')
+
+    def visit_many(self, p, a, b, count):
+        p.evaluate("""([a,b,count]) => {
+            const link = document.createElement('a');
+            document.body.append(link);
+            for (let i=0; i<count; i++) {
+                link.href = '#'+(i%2 ? a : b);
+                link.click();
+            }
+            link.remove();
+        }""", [a,b,count])
+
+    def draft_dialog(self, p, count):
+        click(p, f'会话草稿（{count}）')
+        prompt = p.get_by_role('dialog', name='会话草稿')
+        expect(prompt).to_be_visible()
+        return prompt
+
+    def test_f05_retained_drafts_survive_branch_and_remain_independent(self):
+        p = self.page(sample(), '/people')
+        original = raw(p)
+        unload = "() => { const event = new Event('beforeunload', {cancelable:true}); window.dispatchEvent(event); return event.defaultPrevented; }"
+        click(p, '新建人物')
+        p.fill('#person-name', '合成人物草稿')
+        self.assertTrue(p.evaluate(unload))
+        self.suspend_for_search(p)
+        p.evaluate('history.go(-2)')
+        expect(p).to_have_url(self.url+'#/people')
+        p.evaluate('history.go(2)')
+        expect(p).to_have_url(self.url+'#/search')
+        click(p, '关闭搜索')
+        expect(p.locator('#person-name')).to_have_value('合成人物草稿')
+        self.suspend_for_search(p)
+        p.evaluate('history.go(-2)')
+        expect(p).to_have_url(self.url+'#/people')
+        p.locator('.archive-nav a[href="#/materials"]').click()
+        expect(p.locator('h1')).to_have_text('材料库')
+        self.assertTrue(p.evaluate(unload))
+        self.assertEqual(raw(p), original)
+
+        p.evaluate("location.hash = '/new'")
+        p.fill('#person-name', '另一份合成人物草稿')
+        self.suspend_for_search(p)
+        p.evaluate("location.hash = '/materials/new'")
+        p.fill('#mat-title', '合成材料草稿')
+        p.fill('#mat-content', '合成材料原文\n保留换行')
+        self.suspend_for_search(p)
+        p.evaluate("location.hash = '/materials/m1/add-analysis'")
+        p.fill('#research-title', '合成研究草稿')
+        p.fill('#research-interpretation', '原始合成研究输入')
+        self.suspend_for_search(p)
+        self.visit_many(p, '/research', '/materials', 80)
+        expect(p).to_have_url(self.url+'#/research')
+        self.assertEqual(raw(p), original)
+        self.assertEqual(p.evaluate('sessionStorage.length'), 0)
+
+        prompt = self.draft_dialog(p, 4)
+        expect(prompt.get_by_role('listitem')).to_have_count(4)
+        expect(prompt.get_by_role('button', name='恢复 人物 · 合成人物草稿', exact=True)).to_be_focused()
+        p.keyboard.press('Escape')
+        expect(prompt).to_have_count(0)
+        expect(p.get_by_role('button', name='会话草稿（4）')).to_be_focused()
+        prompt = self.draft_dialog(p, 4)
+        prompt.get_by_role('button', name='恢复 材料 · 合成材料草稿').click()
+        expect(p.locator('#mat-content')).to_have_value('合成材料原文\n保留换行')
+        prompt = self.draft_dialog(p, 3)
+        prompt.get_by_role('button', name='恢复 研究 · 合成研究草稿').click()
+        click(p, '保留当前草稿并切换')
+        expect(p.locator('#research-interpretation')).to_have_value('原始合成研究输入')
+        expect(p.locator('#res-subject')).to_have_value('p')
+        expect(p.locator('.selected-chip')).to_have_text('m1×')
+
+        prompt = self.draft_dialog(p, 3)
+        prompt.get_by_role('button', name='恢复 人物 · 合成人物草稿', exact=True).click()
+        click(p, '放弃修改')
+        expect(p.locator('#person-name')).to_have_value('合成人物草稿')
+        click(p, '创建')
+        expect(p.locator('h1')).to_have_text('合成人物草稿')
+        current = raw(p)
+        db = json.loads(current)
+        self.assertEqual([person['name'] for person in db['people']], ['小林', '合成人物草稿'])
+        self.assertEqual((db['materials'],db['analyses']), (sample()['materials'], []))
+        prompt = self.draft_dialog(p, 2)
+        expect(prompt.get_by_text('待核对',exact=True)).to_have_count(2)
+        prompt.get_by_role('button', name='放弃 人物 · 另一份合成人物草稿').click()
+        click(p, '保留')
+        expect(prompt.get_by_role('listitem')).to_have_count(2)
+        prompt.get_by_role('button', name='放弃 人物 · 另一份合成人物草稿').click()
+        click(p, '确认放弃')
+        prompt.get_by_role('button', name='放弃 材料 · 合成材料草稿').click()
+        click(p, '确认放弃')
+        expect(prompt).to_have_count(0)
+        self.assertFalse(p.evaluate(unload))
+        self.assertEqual(raw(p), current)
+        p.reload()
+        expect(p.locator('h1')).to_have_text('合成人物草稿')
+        self.assertEqual(raw(p), current)
+
+    def test_f05_detached_research_after_replace_is_reviewable_and_downloadable(self):
+        initial = sample()
+        p = self.page(initial, '/materials/m1/add-analysis')
+        p.fill('#research-title', '研究甲的原始草稿')
+        p.fill('#research-interpretation','原输入保持不变')
+        click(p, '去材料库新建材料 →')
+        p.fill('#mat-title', '独立材料草稿')
+        self.suspend_for_search(p)
+        self.visit_many(p, '/research', '/materials', 80)
+        self.assertEqual(json.loads(raw(p)), initial)
+        replacement = sample()
+        replacement['people'][0]['name'] = '乙，同 ID'
+        replacement['materials'][0]['content'] = '乙的原文'
+        upload(p, replacement)
+        click(p, '替换并导入')
+        expect(p.locator('[role=status]')).to_contain_text('导入成功')
+        committed = raw(p)
+        prompt = self.draft_dialog(p, 2)
+        expect(prompt.get_by_text('待核对',exact=True)).to_have_count(2)
+        with p.expect_download() as downloaded:
+            prompt.get_by_role('button',name='下载 研究 · 研究甲的原始草稿').click()
+        saved = json.loads(downloaded.value.path().read_bytes())
+        self.assertEqual(saved['input']['materialIds'], ['m1'])
+        self.assertEqual(saved['input']['subjectPersonId'], 'p')
+        self.assertEqual(saved['originalReferences'][0]['record'], initial['people'][0])
+        self.assertEqual(saved['originalReferences'][1]['record'], initial['materials'][0])
+        prompt.get_by_role('button',name='恢复 研究 · 研究甲的原始草稿').click()
+        expect(p.locator('#research-interpretation')).to_have_value('原输入保持不变')
+        expect(p.locator('#res-subject option:checked')).to_have_text('小林')
+        self.assertEqual(p.locator('.material-preview pre').text_content(), initial['materials'][0]['content'])
+        click(p, '保存研究')
+        expect(p.locator('[role=alert]')).to_contain_text('整库替换')
+        self.assertEqual(json.loads(download(p,'下载待核对草稿')), saved)
+        self.assertEqual(raw(p), committed)
+        q = self.page(route='/research', context=p.context)
+        expect(q.locator('h1')).to_have_text('研究库')
+        self.assertEqual(json.loads(raw(q)), replacement)
+
+    def test_f06_browser_eviction_uses_fallback_and_preserves_later_guard(self):
+        for first, a, b in [('/new','/people','/new'),('/materials/m1','/materials','/materials/m1')]:
+            with self.subTest(first=first):
+                p = self.page(sample(), first)
+                committed = raw(p)
+                self.visit_many(p, a, b, 80)
+                self.assertLess(p.evaluate('history.length'), 80)
+                p.evaluate('history.go(1-history.length)')
+                p.wait_for_function('navigation.currentEntry.index === 0 && history.state.position > 0')
+                expect(p).to_have_url(self.url+'#'+b)
+                p.set_viewport_size(dict(width=320,height=670))
+                button = p.get_by_role('button',name='← 返回')
+                self.assertTrue(button.evaluate(
+                    'e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}'))
+                button.evaluate('e=>{e.click();e.click()}')
+                expect(p).to_have_url(self.url+'#'+a)
+                p.locator('.archive-nav a[href="#/people"]').click()
+                expect(p.locator('h1')).to_have_text('人物档案')
+                click(p,'新建人物')
+                p.fill('#person-name','历史边界后的输入')
+                p.evaluate('history.back()')
+                click(p,'继续编辑')
+                expect(p).to_have_url(self.url+'#/new')
+                expect(p.locator('#person-name')).to_have_value('历史边界后的输入')
+                p.evaluate('history.back()')
+                click(p,'放弃修改')
+                expect(p).to_have_url(self.url+'#/people')
+                p.evaluate('history.forward()')
+                expect(p.locator('#person-name')).to_have_value('')
+                p.reload()
+                click(p,'← 返回')
+                expect(p.locator('h1')).to_have_text('人物档案')
+                self.assertEqual(raw(p),committed)
+
+    def test_f06_missing_and_late_popstate_cannot_reuse_authorization(self):
+        p = self.page(sample(), '/people')
+        original = raw(p)
+        click(p,'新建人物')
+        p.evaluate("""() => {
+            const go = history.go.bind(history);
+            history.go = delta => { window.releaseLate = () => go(delta); };
+            window.popCount = 0;
+            addEventListener('popstate', () => ++window.popCount);
+            window.restoreGo = () => { history.go = go; };
+        }""")
+        click(p,'← 返回')
+        expect(p.locator('h1')).to_have_text('人物档案')
+        fallback = p.evaluate('history.state.id')
+        p.evaluate('() => {window.restoreGo();window.releaseLate()}')
+        p.wait_for_function('window.popCount >= 2')
+        expect(p).to_have_url(self.url+'#/people')
+        self.assertEqual(p.evaluate('history.state.id'),fallback)
+        p.locator('.archive-nav a[href="#/materials"]').click()
+        expect(p.locator('h1')).to_have_text('材料库')
+        p.evaluate("location.hash='/new'")
+        p.fill('#person-name', '不会被迟到事件带离')
+        p.evaluate("""() => {
+            const go = history.go.bind(history);
+            history.go = delta => { history.go = go; go(delta - 1); };
+        }""")
+        click(p,'← 返回')
+        click(p,'放弃修改')
+        click(p,'继续编辑')
+        expect(p.locator('#person-name')).to_have_value('不会被迟到事件带离')
+        p.evaluate('history.go(-2)')
+        click(p,'放弃修改')
+        expect(p).to_have_url(self.url+'#/people')
+        p.evaluate("location.hash='/new'")
+        p.fill('#person-name','失配后继续保护')
+        p.evaluate('history.back()')
+        click(p,'继续编辑')
+        expect(p).to_have_url(self.url+'#/new')
+        expect(p.locator('#person-name')).to_have_value('失配后继续保护')
+        p.locator('.archive-nav a[href="#/materials"]').click()
+        expect(p.get_by_text('有未保存的修改')).to_be_visible()
+        p.evaluate("""() => {
+            window.firstDialog = document.querySelector('.exit-dialog');
+            const go = history.go.bind(history);
+            history.go = () => { history.go = go; };
+            history.back();
+        }""")
+        p.wait_for_function("!window.firstDialog.isConnected && document.querySelector('.exit-dialog')?.open")
+        click(p,'继续编辑')
+        expect(p).to_have_url(self.url+'#/new')
+        expect(p.locator('#person-name')).to_have_value('失配后继续保护')
+        self.assertEqual(raw(p),original)
+
+    def test_f06_busy_editor_and_deleted_source(self):
+        p = self.page(sample(), '/person/missing')
+        p.evaluate("location.hash='/materials/m1'")
+        expect(p.locator('h1')).to_have_text('m1')
+        click(p,'← 返回')
+        expect(p.locator('h1')).to_have_text('人物档案')
+        original = raw(p)
+        click(p,'新建人物')
+        p.fill('#person-name','进行中的人物提交')
+        self.hold_next_lock(p)
+        click(p,'创建')
+        p.wait_for_function('typeof window.releaseLock === "function"')
+        p.evaluate("""() => {
+            window.popCount = 0;
+            addEventListener('popstate', () => ++window.popCount);
+            history.back();
+        }""")
+        p.wait_for_function('window.popCount >= 2')
+        expect(p).to_have_url(self.url+'#/new')
+        expect(p.locator('#person-name')).to_have_value('进行中的人物提交')
+        expect(p.get_by_text('有未保存的修改')).to_have_count(0)
+        self.assertEqual(raw(p),original)
+        p.evaluate('window.releaseLock()')
+        expect(p.locator('h1')).to_have_text('进行中的人物提交')
+        committed = json.loads(raw(p))
+        self.assertEqual(len(committed['people']), 2)
+        self.assertEqual(committed['people'][1]['name'], '进行中的人物提交')
+        self.assertEqual((committed['materials'],committed['analyses']), (sample()['materials'], []))
+
+    def test_f06_watchdog_without_navigation_api(self):
+        p = self.page(sample(), '/new', init="Object.defineProperty(window,'navigation',{value:undefined});")
+        committed = raw(p)
+        self.visit_many(p, '/people', '/new', 80)
+        p.evaluate("""() => {
+            addEventListener('popstate', () => { window.reachedBrowserBoundary = true; }, {once:true});
+            history.go(1-history.length);
+        }""")
+        p.wait_for_function('window.reachedBrowserBoundary === true && history.state.position > 0')
+        expect(p).to_have_url(self.url+'#/new')
+        click(p,'← 返回')
+        expect(p.locator('h1')).to_have_text('人物档案')
+        p.locator('.archive-nav a[href="#/materials"]').click()
+        expect(p.locator('h1')).to_have_text('材料库')
+        p.evaluate("location.hash='/new'")
+        p.fill('#person-name','兼容路径下的草稿')
+        p.evaluate('history.back()')
+        click(p,'继续编辑')
+        expect(p.locator('#person-name')).to_have_value('兼容路径下的草稿')
+        self.assertEqual(raw(p),committed)
+
     def test_workspace_layout(self):
         d = sample()
         d['materials'][0]['title'] = 'A' * 120

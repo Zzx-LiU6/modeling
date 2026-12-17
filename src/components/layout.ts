@@ -1,5 +1,5 @@
 import { el } from "../utils/dom";
-import { back, hasContextualBack } from "../navigation";
+import { back, draftAccess, hasContextualBack } from "../navigation";
 import { parseHash } from "../router";
 
 export interface LayoutHeaderAction {
@@ -100,6 +100,7 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
       [el("span", { class: "nav-icon icon-search", "aria-hidden": "true" })]));
   }
   if (home) header.append(actions);
+  header.append(draftAccess());
   if (showBack) root.append(utility);
   root.append(header);
 

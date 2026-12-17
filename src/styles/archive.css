@@ -421,3 +421,9 @@ dialog .data-messages { position: static; max-height: none; overflow: visible; m
 .guide-steps li:last-child { padding-bottom: 0; border-bottom: 0; }
 .guide-steps h3 { margin: 0 0 4px; color: var(--ink); }
 .guide-steps p { margin: 0; }
+
+.session-draft-list { margin: 12px 0; padding: 0; list-style: none; }
+.session-draft-list li { padding: 10px 0; border-top: 1px solid var(--border); }
+.session-draft-list p { margin: 4px 0; color: var(--text-muted); }
+.session-draft-list button { margin-inline-end: 8px; }
+.session-draft-dialog { overflow-wrap: anywhere; }
