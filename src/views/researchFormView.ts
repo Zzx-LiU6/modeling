@@ -9,7 +9,7 @@ import type { Evidence, Trait } from "../types/model";
 import { renderLayout } from "../components/layout";
 import { changedFields, editorActions, editorSection, feedback, labeled, option, readText } from "../components/editorFields";
 import { materialPicker } from "../components/materialPicker";
-import { checkEvidenceMultiplicity, evidenceCounts } from "../core/evidence";
+import { checkEvidenceMultiplicity, evidenceCounts, evidenceLimit } from "../core/evidence";
 
 export interface ResearchFormOptions {
   presetPersonId?: string;
@@ -198,18 +198,27 @@ function editEvidence(saved: Evidence[]) {
   const list = el("div", { class: "editor-repeat-list" });
   const note = el("p", { class: "editor-note" });
   const add = el("button", { type: "button", class: "btn" }, ["＋ 添加认知功能判断"]);
-  function available() { return COGNITIVE_FUNCTIONS.filter(fn => !rows.some(row => row.function === fn)); }
+  const originalCounts = evidenceCounts(saved);
   function draw() {
-    const duplicates = [...evidenceCounts(rows)].filter(([, count]) => count > 1);
+    const counts = evidenceCounts(rows);
+    const duplicates = [...counts].filter(([, count]) => count > 1);
     note.hidden = !duplicates.length;
     note.textContent = duplicates.length
       ? `历史重复证据（${duplicates.map(([fn, count]) => fn + " × " + count).join("、")}）逐条保留并参与计权。可单独编辑或移除。`
       : "";
-    add.disabled = !available().length;
-    add.title = add.disabled ? "八种认知功能均已有记录" : "";
+    const next = COGNITIVE_FUNCTIONS.find(fn => !counts.has(fn))
+      ?? COGNITIVE_FUNCTIONS.find(fn => (counts.get(fn) ?? 0) < evidenceLimit(originalCounts, fn));
+    add.disabled = next === undefined;
+    add.title = add.disabled ? "认知功能证据均已达到上限" : "";
+    add.onclick = () => {
+      if (!next) return;
+      rows.push({ function: next, direction: "support", strength: 3 });
+      draw();
+      list.querySelector<HTMLSelectElement>(`#evidence-function-${rows.length - 1}`)?.focus();
+    };
     list.replaceChildren(...rows.map((row, i) => {
       const fn = el("select", { id: `evidence-function-${i}` }, COGNITIVE_FUNCTIONS
-        .filter(f => f === row.function || !rows.some(other => other.function === f))
+        .filter(f => (counts.get(f) ?? 0) - Number(f === row.function) < evidenceLimit(originalCounts, f))
         .map(f => option(f, `${f} · ${FUNCTION_DESCRIPTIONS[f]}`)));
       fn.value = row.function;
       fn.onchange = () => {
@@ -239,13 +248,6 @@ function editEvidence(saved: Evidence[]) {
       ]);
     }));
   }
-  add.onclick = () => {
-    const fn = available()[0];
-    if (!fn) return;
-    rows.push({ function: fn, direction: "support", strength: 3 });
-    draw();
-    list.querySelector<HTMLSelectElement>(`#evidence-function-${rows.length - 1}`)?.focus();
-  };
   draw();
   return { rows, node: el("div", { class: "editor-repeat-wrap" }, [note, list, add]) };
 }

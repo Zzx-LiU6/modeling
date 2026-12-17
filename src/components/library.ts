@@ -86,6 +86,7 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
   const clear = el("button", { class: "btn-link", type: "button" }, ["清空筛选"]);
   const groupGrid = el("div", { class: "filter-groups" });
   const groupRefresh: (() => void)[] = [];
+  const groupReset: (() => void)[] = [];
   filters.append(toggle, groupGrid);
 
   function choose(key: string, value: string) {
@@ -105,24 +106,37 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
     section.append(el("summary", {}, [group.label]), field);
     if (group.note) field.append(el("p", { class: "archive-empty" }, [group.note]));
     const controls = el("div", { class: "filter-options" });
-    if (group.options.length > OPTION_STEP || group.searchable) {
-      const search = el("input", { type: "search", class: "search-input", "aria-label": "搜索" + group.label,
-        placeholder: "搜索全部选项" });
+    const searchable = group.options.length > OPTION_STEP || group.searchable;
+    const matchesKeyword = (option: Option, keyword: string) => normalize(option[1]).includes(keyword);
+    const keyword = normalize(groupState.query);
+    if (!searchable || (keyword && !group.options.some(option => matchesKeyword(option, keyword)))) {
+      groupState.query = "";
+      groupState.limit = OPTION_STEP;
+      groupState.offset = 0;
+    }
+    const search = searchable ? el("input", { type: "search", class: "search-input", "aria-label": "搜索" + group.label,
+      placeholder: "搜索全部选项" }) : undefined;
+    if (search) {
       search.value = groupState.query;
       search.oninput = () => {
         groupState.query = search.value;
         groupState.limit = OPTION_STEP;
         groupState.offset = 0;
         drawOptions();
+        drawSelection();
       };
       field.append(search);
     }
+    groupReset.push(() => {
+      Object.assign(groupState, { query: "", limit: OPTION_STEP, offset: 0, all: false });
+      if (search) search.value = "";
+    });
     function drawOptions() {
       const active = document.activeElement as HTMLElement | null;
       const activeValue = controls.contains(active) ? active?.dataset.value : undefined;
       const keyword = normalize(groupState.query);
       const suggested = !keyword && !groupState.all ? group.suggested : undefined;
-      const matching = keyword ? group.options.filter(option => normalize(option[1]).includes(keyword))
+      const matching = keyword ? group.options.filter(option => matchesKeyword(option, keyword))
         : suggested ?? group.options;
       if (groupState.offset >= matching.length) groupState.offset = 0;
       const visible = matching.slice(groupState.offset, groupState.offset + groupState.limit);
@@ -209,7 +223,7 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
       total++;
     }
     toggle.textContent = total ? `筛选条件（${total}）` : "筛选条件";
-    clear.hidden = !state.query && total === 0;
+    clear.hidden = !state.query && total === 0 && !Object.values(state.options).some(group => group.query);
   }
   function resetDates() {
     state.from = state.to = "";
@@ -218,6 +232,7 @@ export function renderLibrary<T>(config: LibraryOptions<T>): HTMLElement {
   clear.onclick = () => {
     query.value = state.query = "";
     state.selected = {};
+    groupReset.forEach(reset => reset());
     resetDates();
     resetPage();
     query.focus();
