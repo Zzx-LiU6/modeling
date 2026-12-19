@@ -71,4 +71,6 @@ Screenshots will be added after a verified capture. [Explore the deployed worksp
 
 ## License
 
-MIT License, as stated in the repository's existing project documentation. A standalone license file is currently absent.
+All rights reserved.
+
+This repository is publicly available for portfolio and demonstration purposes. No license is granted to reproduce, modify, distribute, or commercially use the project without prior permission, except as permitted by applicable law or platform terms.
