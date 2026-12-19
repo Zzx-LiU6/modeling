@@ -492,8 +492,8 @@ dialog .data-messages { position: static; max-height: none; overflow: visible; m
 }
 /* Creator credit */
 .creator-credit {
-  margin-top: 0;
-  padding: 8px 0 4px;
+  margin-top: 16px;
+  padding: 8px 0 0;
   text-align: center;
   font-size: 14px;
   color: #788579;
