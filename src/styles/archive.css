@@ -498,3 +498,7 @@ dialog .data-messages { position: static; max-height: none; overflow: visible; m
   font-size: 14px;
   color: #788579;
 }
+/* Homepage bottom spacing */
+.archive-shell > .layout:has(.workspace-home) {
+  padding-bottom: 24px;
+}
