@@ -53,6 +53,9 @@ export function renderHome(container: HTMLElement): void {
     link("＋ 新建人物", "/new", "btn"),
     link("＋ 新建研究", "/research/new", "btn"),
   ]), stats, el("div", { class: "archive-columns" }, [left, right]));
+
+  content.append(el("footer", { class: "creator-credit" }, ["made by LiU"]));
+
   container.append(renderLayout({ title: "研究工作台", content, headerAction: {
     label: "＋ 新建材料", title: "新建材料", onClick: () => navigate("/materials/new"),
   }}));
