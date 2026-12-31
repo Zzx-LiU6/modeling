@@ -64,7 +64,7 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
   if (material) {
     const preview = el("details", { class: "material-preview" }, [
       el("summary", {}, ["查看原始材料"]),
-      el("p", { class: "hint" }, [`${material.title} · ${material.date}`]),
+      el("p", { class: "hint" }, [[material.title, material.date].filter(Boolean).join(" · ")]),
       el("pre", { class: "material-panel-content" }, [material.content]),
     ]);
     if (!related.length) subject.append(el("p", { class: "hint" }, ["这份材料未关联人物，请选择研究对象。"]));

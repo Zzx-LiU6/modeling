@@ -1,3 +1,4 @@
+import type { MaterialObservation } from "./materialObservation";
 import type {
   CognitiveFunction,
   PersonType,
@@ -23,7 +24,7 @@ export interface Trait {
 
 export interface Material {
   id: string;
-  date: string;
+  date?: string;
   source: string;
   title: string;
   content: string;
@@ -96,11 +97,15 @@ export interface MaterialFilters {
   dateTo?: string;
 }
 
-export interface AppData {
-  schemaVersion: number;
+export interface Library {
   app: { createdAt: string; updatedAt: string };
   people: Person[];
   materials: Material[];
   analyses: Analysis[];
   modelSnapshots: unknown[];
+}
+export interface AppData {
+  schemaVersion: 8;
+  library: Library;
+  materialObservation: MaterialObservation;
 }

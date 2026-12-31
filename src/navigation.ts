@@ -378,7 +378,7 @@ async function submit(exit?: () => void) {
 
 function readDependencies(data: EditorVersion["data"], dependencies: DraftDependency[]) {
   return dependencies.flatMap(([table, id]) => id == null ? [] : [{
-    table, id, record: data[table].find(row => row.id === id) ?? null,
+    table, id, record: data.library[table].find(row => row.id === id) ?? null,
   }]);
 }
 

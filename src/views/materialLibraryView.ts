@@ -30,8 +30,8 @@ export function renderMaterialLibrary(container: HTMLElement): void {
     renderLibrary<Material>({
       items: data.materials, searchLabel: "搜索标题、正文、来源、人物或标签",
       sort: [
-        { label: "发生日期 · 最新优先", compare: (a, b) => b.date.localeCompare(a.date) },
-        { label: "发生日期 · 最早优先", compare: (a, b) => a.date.localeCompare(b.date) },
+        { label: "发生日期 · 最新优先", compare: (a, b) => compareMaterialDate(b, a) },
+        { label: "发生日期 · 最早优先", compare: (a, b) => compareMaterialDate(a, b) },
         ...recordSorts<Material>(),
       ],
       filters: [
@@ -41,7 +41,7 @@ export function renderMaterialLibrary(container: HTMLElement): void {
           note: "同时包含所选的所有标签。按使用次数排序，可搜索低频标签。" },
         { key: "reference", label: "引用状态", options: [["yes", "已被引用"], ["no", "尚未被引用"]] },
       ],
-      date: { label: "发生日期", value: material => material.date },
+      date: { label: "发生日期", value: material => material.date ?? "" },
       search: m => [m.title, m.content, m.source, ...m.personIds.map(id => people.get(id)), ...m.tags],
       matches: (m, selected) => selected.all("people", m.personIds) && selected.all("tags", m.tags)
         && selected.any("source", m.source) && selected.any("reference", references.has(m.id) ? "yes" : "no"),
@@ -67,7 +67,7 @@ function renderMaterialRow(material: Material, people: Map<string, string>, coun
   btn.appendChild(titleRow);
 
   const meta = el("div", { class: "material-card-meta" });
-  meta.appendChild(el("span", {}, ["发生 · " + formatCalendarDate(material.date)]));
+  meta.appendChild(el("span", {}, [material.date ? "发生 · " + formatCalendarDate(material.date) : "日期未记录"]));
   if (date) meta.appendChild(el("span", {}, [date]));
   if (material.source) meta.appendChild(el("span", {}, [material.source]));
   btn.appendChild(meta);
@@ -102,4 +102,7 @@ function renderMaterialRow(material: Material, people: Map<string, string>, coun
 
   li.appendChild(btn);
   return li;
+}
+function compareMaterialDate(a: Material, b: Material): number {
+  return (a.date ?? "").localeCompare(b.date ?? "");
 }

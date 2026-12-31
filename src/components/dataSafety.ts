@@ -4,10 +4,18 @@ import { store } from "../store";
 import type { AppData } from "../types/model";
 import { el } from "../utils/dom";
 
+const layerCounts = [
+  ["materialProvenance", "材料来源"], ["materialRelations", "材料来源关系"], ["observations", "观察"],
+  ["observationMaterials", "观察材料关联"], ["observationPeople", "观察人物关联"],
+  ["observationRelations", "观察关系"], ["researchObservations", "研究观察引用"],
+] as const;
+
 export function counts(data: AppData): string {
-  const peopleLinks = data.materials.reduce((n, m) => n + m.personIds.length, 0);
-  const citations = data.analyses.reduce((n, a) => n + a.materialIds.length, 0);
-  return `人物 ${data.people.length}，材料 ${data.materials.length}，研究 ${data.analyses.length}，参与关联 ${peopleLinks}，引用 ${citations}，快照 ${data.modelSnapshots.length}`;
+  const { people, materials, analyses, modelSnapshots } = data.library;
+  const peopleLinks = materials.reduce((n, m) => n + m.personIds.length, 0);
+  const citations = analyses.reduce((n, a) => n + a.materialIds.length, 0);
+  const layer = layerCounts.map(([table, label]) => label + " " + data.materialObservation[table].length);
+  return [`人物 ${people.length}，材料 ${materials.length}，研究 ${analyses.length}，参与关联 ${peopleLinks}，引用 ${citations}，快照 ${modelSnapshots.length}`, ...layer].join("，");
 }
 
 // These values come from the committed library and validated JSON. Object key
@@ -26,21 +34,47 @@ function equalJSON(before: unknown, after: unknown): boolean {
     && keys.every(key => Object.prototype.hasOwnProperty.call(second, key) && equalJSON(first[key], second[key]));
 }
 
+function differences<T>(before: readonly T[], after: readonly T[], key: (row: T) => string, label: string) {
+  const old = new Map(before.map(row => [key(row), row]));
+  let added = 0, changed = 0;
+  for (const row of after) {
+    const id = key(row);
+    const previous = old.get(id);
+    if (!previous) added++;
+    else if (!equalJSON(previous, row)) changed++;
+    old.delete(id);
+  }
+  return `${label}：新增 ${added}，变化 ${changed}，移除 ${old.size}`;
+}
+
 export function preview(current: AppData, incoming: AppData): string {
-  const changes = (["people", "materials", "analyses"] as const).map((table, index) => {
-    const old = new Map(current[table].map(row => [row.id, row] as const));
-    let added = 0, changed = 0;
-    for (const row of incoming[table]) {
-      const previous = old.get(row.id);
-      if (!previous) added++;
-      else if (!equalJSON(previous, row)) changed++;
-      old.delete(row.id);
-    }
-    return ["人物", "材料", "研究"][index] + `：新增 ${added}，变化 ${changed}，移除 ${old.size}`;
-  });
+  const { library: old, materialObservation: before } = current;
+  const { library: next, materialObservation: after } = incoming;
+  const changes = (["people", "materials", "analyses"] as const).map((table, index) =>
+    differences(old[table] as readonly { id: string }[], next[table], row => row.id, ["人物", "材料", "研究"][index]));
+  const key = (...parts: string[]) => JSON.stringify(parts);
+  const relation = (kind: string, from: string, to: string, undirected: boolean) =>
+    undirected && from > to ? key(kind, to, from) : key(kind, from, to);
+  const layerChanges = [
+    differences(before.materialProvenance, after.materialProvenance, row => row.materialId, "材料来源"),
+    differences(before.materialRelations, after.materialRelations, row =>
+      relation(row.kind, row.fromMaterialId, row.toMaterialId, row.kind === "related"), "材料来源关系"),
+    differences(before.observations, after.observations, row => row.id, "观察"),
+    differences(before.observationMaterials, after.observationMaterials, row => key(row.observationId, row.materialId), "观察材料关联"),
+    differences(before.observationPeople, after.observationPeople, row => key(row.observationId, row.personId), "观察人物关联"),
+    differences(before.observationRelations, after.observationRelations, row =>
+      relation(row.kind, row.fromObservationId, row.toObservationId, row.kind !== "derivedFrom"), "观察关系"),
+    differences(before.researchObservations, after.researchObservations, row => key(row.analysisId, row.observationId), "研究观察引用"),
+  ];
+  const attention = (data: AppData["materialObservation"]) => {
+    const gaps = data.observations.reduce((total, row) => total + (row.basisGaps?.length ?? 0), 0);
+    const reviews = [...data.observationMaterials, ...data.observationRelations].filter(row => row.needsReview).length;
+    return `依据缺口 ${gaps}，待复核关联 ${reviews}`;
+  };
   return [
     "结构及引用校验通过。将整库替换，不合并。",
-    "当前：" + counts(current), "导入：" + counts(incoming), ...changes,
+    "当前：" + counts(current), "导入：" + counts(incoming), ...changes, ...layerChanges,
+    "当前：" + attention(before) + "。导入：" + attention(after) + "。",
     "替换前会保留本地原件，占用同源存储。空间不足将停止。请另存离线备份。",
   ].join("\n");
 }
@@ -189,9 +223,19 @@ export function renderStartup(app: HTMLElement): boolean {
   if (state.kind === "migration") {
     panel.appendChild(el("p", {}, [
       `v${state.version} → v${state.candidate.schemaVersion}，结构及关联校验通过。迁移后：` +
-      counts(state.candidate) + "。确认后先备份原件再写入，空间不足将停止。请先下载离线副本。",
+      counts(state.candidate) + "。确认后先备份原件，再写入独立的 v8 主库。旧库继续保留，旧版后续写入不会同步。空间不足将停止。",
     ]));
-    if (canWrite()) panel.appendChild(button("备份并迁移", () => void store.confirmMigration()));
+    if (canWrite()) {
+      const confirm = button("备份并迁移", () => void store.confirmMigration());
+      const status = el("p", { role: "status", tabindex: "-1" });
+      const defer = button("暂不迁移", () => {
+        confirm.remove();
+        defer.remove();
+        status.textContent = "已暂缓迁移，旧库原件保留。可重新读取后再决定。";
+        status.focus();
+      });
+      panel.append(confirm, defer, status);
+    }
   } else {
     panel.appendChild(el("p", {}, [state.error, " 未写入任何资料。请保留原件，在独立环境核对后恢复。"]));
   }

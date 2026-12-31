@@ -1,6 +1,7 @@
-import type { AppData } from "../types/model";
-import { SCHEMA_VERSION } from "./schema";
-import { assertCurrent, check, record, rows, text } from "./validation";
+import type { AppData, Library } from "../types/model";
+import { createMaterialObservation, SCHEMA_VERSION } from "./schema";
+import { assertCurrent } from "./v8";
+import { assertV7, check, record, rows, text } from "./validation";
 
 type Row = Record<string, unknown>;
 
@@ -53,13 +54,13 @@ function fromV2(row: Row, names: Map<unknown, string>): Row {
 }
 
 // Only add defaults for fields introduced later. Invalid values are never coerced away.
-export function migrateToCurrent(input: unknown): AppData {
+function migrateToV7(input: unknown): Library & { schemaVersion: 7 } {
   const root = record(input, "数据");
   const v = root.schemaVersion;
-  check(typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= SCHEMA_VERSION,
+  check(typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 7,
     "不支持或缺少 schemaVersion：" + String(v));
-  if (v === SCHEMA_VERSION) {
-    assertCurrent(input);
+  if (v === 7) {
+    assertV7(input);
     return input;
   }
 
@@ -70,7 +71,7 @@ export function migrateToCurrent(input: unknown): AppData {
   }));
   const names = new Map(people.map(p => [p.id, p.name]));
   const next: Row = {
-    modelSnapshots: [], ...root, schemaVersion: SCHEMA_VERSION, people,
+    modelSnapshots: [], ...root, schemaVersion: 7, people,
     app: dated(root.app === undefined ? {} : record(root.app, "app"), now),
   };
   if (v === 1) {
@@ -85,6 +86,15 @@ export function migrateToCurrent(input: unknown): AppData {
       ...(v < 4 ? { traits: [] } : {}), ...dated(v === 2 ? fromV2(a, names) : a, now),
     }));
   }
-  assertCurrent(next);
+  assertV7(next);
   return next;
+}
+
+export function migrateToCurrent(input: unknown): AppData {
+  if (record(input, "数据").schemaVersion === SCHEMA_VERSION) {
+    assertCurrent(input);
+    return input;
+  }
+  const { schemaVersion: _legacyVersion, ...library } = migrateToV7(input);
+  return { schemaVersion: SCHEMA_VERSION, library, materialObservation: createMaterialObservation() };
 }

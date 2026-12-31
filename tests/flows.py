@@ -10,7 +10,9 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright, expect
 
-KEY = 'cognitive-model:data'
+V8_KEY = 'cognitive-model:data:v8'
+LEGACY_KEY = 'cognitive-model:data'
+KEY = LEGACY_KEY  # The R3 release scripts still target v7 builds.
 STAMP = dict(createdAt='2025-03-08T08:00:00Z', updatedAt='2025-03-08T08:00:00Z')
 
 
@@ -28,8 +30,24 @@ def v1():
                                    evidence=[dict(function='Ne', direction='support', strength=3)])])
 
 
+def envelope(data):
+    library = {key: value for key, value in data.items() if key != 'schemaVersion'}
+    return dict(schemaVersion=8, library=library, materialObservation={table: [] for table in (
+        'materialProvenance', 'materialRelations', 'observations', 'observationMaterials',
+        'observationPeople', 'observationRelations', 'researchObservations',
+    )})
+
+
+def library_json(raw_value):
+    # Existing view assertions compare the archived v7 fields. Raw-byte and v8
+    # shape assertions use the actual serialized envelope separately.
+    data = json.loads(raw_value)
+    assert data.get('schemaVersion') == 8 and isinstance(data.get('materialObservation'), dict)
+    return {'schemaVersion': 7, **data['library']}
+
+
 def raw(p):
-    return p.evaluate('k => localStorage.getItem(k)', KEY)
+    return p.evaluate('k => localStorage.getItem(k)', V8_KEY)
 
 
 def click(p, text):
@@ -78,7 +96,7 @@ class Flows(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
-    def page(self, data=None, route='/', context=None, init=None):
+    def page(self, data=None, route='/', context=None, init=None, legacy=False):
         if context is None:
             context = self.browser.new_context(locale='zh-CN')
             self.addCleanup(context.close)
@@ -90,7 +108,10 @@ class Flows(unittest.TestCase):
             p.add_init_script(init)
         p.goto(self.url + '#' + route)
         if data is not None:
-            p.evaluate('([k,v])=>localStorage.setItem(k,v)', [KEY, data if isinstance(data, str) else json.dumps(data)])
+            if isinstance(data, dict) and data.get('schemaVersion') == 7 and not legacy:
+                data = envelope(data)
+            slot = LEGACY_KEY if legacy else V8_KEY
+            p.evaluate('([k,v])=>localStorage.setItem(k,v)', [slot, data if isinstance(data, str) else json.dumps(data)])
             p.reload()
         return p
 
@@ -179,18 +200,18 @@ class Flows(unittest.TestCase):
         expect(p.locator('.trait-row input').first).to_have_value('谨慎')
         expect(p.get_by_placeholder('引用片段', exact=False)).to_have_value('摘录')
         expect(p.get_by_placeholder('我的观察', exact=False)).to_have_value('笔记')
-        stored = json.loads(raw(p))
+        stored = library_json(raw(p))
         self.assertEqual(len(stored['materials']), 3)
         self.assertEqual(stored['analyses'], [])
         click(p, '保存研究')
         expect(p.locator('h1')).to_have_text('草稿标题')
-        r = json.loads(raw(p))['analyses'][0]
+        r = library_json(raw(p))['analyses'][0]
         self.assertEqual(r['materialIds'], ['m1', stored['materials'][-1]['id']])
         self.assertEqual((r['title'],r['subjectPersonId'],len(r['evidence'])), ('草稿标题','p2',1))
         p.go_forward()
         expect(p).to_have_url(self.url + '#/materials/' + stored['materials'][-1]['id'])
         expect(p.locator('h1')).to_have_text(stored['materials'][-1]['title'])
-        self.assertEqual(len(json.loads(raw(p))['materials']), 3)
+        self.assertEqual(len(library_json(raw(p))['materials']), 3)
 
     def test_editor_exit_history_and_failure(self):
         p = self.page(sample(), '/people')
@@ -215,13 +236,13 @@ class Flows(unittest.TestCase):
         p.get_by_role('navigation').get_by_role('link', name='材料库').click()
         click(p, '保存并退出')
         expect(p).to_have_url(self.url + '#/materials')
-        self.assertEqual(json.loads(raw(p))['people'][-1]['name'], '草稿')
+        self.assertEqual(library_json(raw(p))['people'][-1]['name'], '草稿')
         p.goto(self.url + '#/person/p/edit')
         p.fill('#person-name', '放弃')
         p.evaluate('history.back()')
         click(p, '放弃修改')
         expect(p).to_have_url(self.url + '#/materials')
-        self.assertEqual(json.loads(raw(p))['people'][0]['name'], '小林')
+        self.assertEqual(library_json(raw(p))['people'][0]['name'], '小林')
 
     def test_editor_fixed_controls(self):
         p = self.page(sample(), '/person/p/new-research')
@@ -254,7 +275,7 @@ class Flows(unittest.TestCase):
         expect(p.locator('[role=alert]')).to_contain_text('冲突')
         expect(p.locator('#mat-title')).to_have_value('编辑草稿')
         self.assertEqual(raw(p), original)
-        self.assertEqual(json.loads(download(p, '导出未保存副本'))['materials'][0]['title'], '编辑草稿')
+        self.assertEqual(library_json(download(p, '导出未保存副本'))['materials'][0]['title'], '编辑草稿')
         p.evaluate('history.forward()')
         click(p, '放弃修改')
         expect(p).to_have_url(self.url + '#/research')
@@ -271,7 +292,7 @@ class Flows(unittest.TestCase):
         click(p, '保存并退出')
         expect(p.locator('.person-chip.active')).to_have_text('新人物')
         expect(p.locator('#mat-title')).to_have_value('材料草稿')
-        self.assertEqual(json.loads(raw(p))['materials'], [])
+        self.assertEqual(library_json(raw(p))['materials'], [])
 
     def test_r3_people_sort_and_search(self):
         d = sample()
@@ -477,7 +498,7 @@ class Flows(unittest.TestCase):
         p.fill('#mat-tags', '新标签甲，新标签乙')
         click(p, '保存材料')
         expect(p.locator('.material-title')).to_have_text('独立材料')
-        saved = json.loads(raw(p))['materials'][-1]
+        saved = library_json(raw(p))['materials'][-1]
         self.assertEqual(saved['personIds'], [])
         self.assertEqual(saved['tags'], ['低频逗号,旧值', '新标签甲', '新标签乙'])
         click(p, '编辑材料')
@@ -489,7 +510,7 @@ class Flows(unittest.TestCase):
         expect(p.locator('.person-chips .active')).to_have_count(2)
         click(p, '保存')
         expect(p.locator('.material-title')).to_have_text('独立材料')
-        self.assertEqual(json.loads(raw(p))['materials'][-1]['personIds'], ['p2', 'p'])
+        self.assertEqual(library_json(raw(p))['materials'][-1]['personIds'], ['p2', 'p'])
 
     def test_r4_picker_scopes_pages_and_draft(self):
         d = sample()
@@ -528,7 +549,7 @@ class Flows(unittest.TestCase):
         click(p,'取消选择 m1')
         click(p,'保存')
         expect(p.locator('h1')).to_have_text('未命名研究')
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['bulk40',newest])
+        self.assertEqual(library_json(raw(p))['analyses'][0]['materialIds'], ['bulk40',newest])
 
     def test_r4_existing_research_material_detour(self):
         d = sample()
@@ -562,17 +583,17 @@ class Flows(unittest.TestCase):
         p.locator('.editor-theory summary').click()
         expect(p.locator('#evidence-reason-0')).to_have_value('草稿理由')
         expect(p.locator('.selected-chip')).to_have_count(2)
-        data = json.loads(raw(p))
+        data = library_json(raw(p))
         self.assertEqual(data['analyses'], d['analyses'])
         click(p,'保存')
         expect(p.locator('h1')).to_have_text('未命名研究')
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['m1',data['materials'][-1]['id']])
+        self.assertEqual(library_json(raw(p))['analyses'][0]['materialIds'], ['m1',data['materials'][-1]['id']])
 
     def test_r4_research_repeat_rows_and_duplicate_guard(self):
         p = self.page(sample(), '/person/p/new-research')
         click(p,'保存研究')
         expect(p.locator('#picker-search')).to_have_attribute('aria-invalid','true')
-        self.assertEqual(json.loads(raw(p))['analyses'], [])
+        self.assertEqual(library_json(raw(p))['analyses'], [])
         p.locator('.material-picker input').first.check()
         for i in range(3):
             click(p,'＋ 添加人物特征')
@@ -594,7 +615,7 @@ class Flows(unittest.TestCase):
         p.fill('#evidence-reason-1','出现反向证据')
         click(p,'保存研究')
         expect(p.locator('h1')).to_have_text('未命名研究')
-        saved = json.loads(raw(p))['analyses'][0]
+        saved = library_json(raw(p))['analyses'][0]
         self.assertEqual([t['name'] for t in saved['traits']], ['判断0','判断1'])
         self.assertEqual(len(saved['evidence']), 2)
         self.assertEqual(saved['evidence'][1]['reasoning'], '出现反向证据')
@@ -619,7 +640,7 @@ class Flows(unittest.TestCase):
         p.fill('#research-interpretation','历史笔记更新')
         click(p,'保存')
         expect(p.locator('h1')).to_have_text('历史研究')
-        result = json.loads(raw(p))['analyses'][0]
+        result = library_json(raw(p))['analyses'][0]
         self.assertEqual(result['evidence'], duplicate)
         self.assertEqual(result['traits'], d['analyses'][0]['traits'])
         self.assertEqual((result['subjectPersonId'],result['subjectLabel'],result['materialIds']), (None,'旧人物',[]))
@@ -631,7 +652,7 @@ class Flows(unittest.TestCase):
         click(p,'＋ 新建研究')
         click(p,'保存研究')
         expect(p.locator('#res-subject')).to_have_attribute('aria-invalid','true')
-        self.assertEqual(len(json.loads(raw(p))['analyses']),1)
+        self.assertEqual(len(library_json(raw(p))['analyses']),1)
 
     def test_r4_calendar_date_in_shanghai_and_los_angeles(self):
         for tz in ['Asia/Shanghai','America/Los_Angeles']:
@@ -653,7 +674,7 @@ class Flows(unittest.TestCase):
                 click(p,'保存')
                 expect(p.locator('time')).to_have_text('2025年3月9日')
                 expect(p.locator('time')).to_have_attribute('datetime', '2025-03-09')
-                self.assertEqual(json.loads(raw(p))['materials'][0]['date'],'2025-03-09')
+                self.assertEqual(library_json(raw(p))['materials'][0]['date'],'2025-03-09')
 
     def test_r4_editor_widths_and_mobile_accessibility(self):
         d = sample()
@@ -689,9 +710,10 @@ class Flows(unittest.TestCase):
         p = self.page(d,'/data')
         original = raw(p)
         p.reload()
-        expect(p.locator('.data-overview dd, .data-metadata dd')).to_have_text(['1','2','1','v7','0','0'])
+        expect(p.locator('.data-overview dd, .data-metadata dd')).to_have_text(['1','2','1','v8','0','0'])
         exported = download(p,'导出备份')
-        self.assertEqual(json.loads(exported), d)
+        self.assertEqual(exported, original)
+        self.assertEqual(json.loads(exported), envelope(d))
         q = self.page(sample(), '/data')
         previous = raw(q)
         upload(q,exported)
@@ -701,15 +723,15 @@ class Flows(unittest.TestCase):
         upload(q,exported)
         click(q,'替换并导入')
         expect(q.locator('#app-notice')).to_contain_text('导入成功')
-        expect(q.locator('.data-overview dd, .data-metadata dd')).to_have_text(['1','2','1','v7','1','0'])
+        expect(q.locator('.data-overview dd, .data-metadata dd')).to_have_text(['1','2','1','v8','1','0'])
         q.locator('.recovery-options > summary').click()
         q.locator('.recovery-options .archive-panel summary').click()
         self.assertEqual(download(q,'下载原件'),previous)
-        self.assertEqual(json.loads(raw(q)),d)
+        self.assertEqual(library_json(raw(q)),d)
         self.assertEqual(raw(p),original)
 
     def test_r5_data_unavailable(self):
-        for value in ('{', '{"schemaVersion":8}'):
+        for value in ('{', '{"schemaVersion":9}'):
             p = self.page(value, '/data')
             expect(p.locator('h1')).to_have_text('本地资料保护模式')
             expect(p.locator('.archive-nav')).to_have_count(0)
@@ -823,7 +845,7 @@ class Flows(unittest.TestCase):
             expect(p.locator('h1')).to_have_text('数据管理')
             self.assertLessEqual(p.evaluate('document.documentElement.scrollWidth'),width)
         self.assertEqual(raw(p),before)
-        q = self.page('{"schemaVersion":8}', '/search')
+        q = self.page('{"schemaVersion":9}', '/search')
         expect(q.locator('h1')).to_have_text('本地资料保护模式')
         expect(q.locator('input[type=search]')).to_have_count(0)
 
@@ -861,7 +883,7 @@ class Flows(unittest.TestCase):
         expect(p.locator('h1')).to_have_text('未命名研究')
         click(p, '← 返回')
         expect(p.locator('h1')).to_have_text('m1')
-        self.assertEqual(json.loads(raw(p)), d)
+        self.assertEqual(library_json(raw(p)), d)
         p.goto(self.url+'#/')
         p.locator('.archive-stats a').first.click()
         expect(p.locator('h1')).to_have_text('人物档案')
@@ -926,7 +948,7 @@ class Flows(unittest.TestCase):
         expect(p.locator('.material-picker input').first).to_be_checked()
         click(p, '保存研究')
         expect(p.locator('h1')).to_have_text('未命名研究')
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['evidence'][0]['reasoning'],reason)
+        self.assertEqual(library_json(raw(p))['analyses'][0]['evidence'][0]['reasoning'],reason)
 
     def test_r6_dialog_keyboard_and_accessibility_tree(self):
         p = self.page(sample(), '/materials/new')
@@ -973,7 +995,7 @@ class Flows(unittest.TestCase):
         expect(confirm.get_by_role('button', name='替换并导入')).to_be_focused()
         p.keyboard.press('Escape')
         expect(p.get_by_role('button', name='导入备份')).to_be_focused()
-        self.assertEqual(json.loads(raw(p)), sample())
+        self.assertEqual(library_json(raw(p)), sample())
 
     def test_r6_onboarding_focus_and_reduced_motion(self):
         p = self.browser.new_page(reduced_motion='reduce')
@@ -1009,13 +1031,13 @@ class Flows(unittest.TestCase):
                 if(k===key && wrote && fail) { fail=false; throw Error('回读失败'); }
                 return read.call(this,k);
             };
-        }""", KEY)
+        }""", V8_KEY)
         click(p, '保存')
         expect(p.locator('[role=alert]')).to_contain_text('主库可能已变化')
         expect(p.locator('[role=alert]')).not_to_contain_text('未提交')
         expect(p.get_by_role('button', name='重新读取主库')).to_be_visible()
         self.assertNotEqual(raw(p), before)
-        self.assertEqual(json.loads(download(p,'导出待核对候选副本'))['materials'][0]['title'], '候选标识')
+        self.assertEqual(library_json(download(p,'导出待核对候选副本'))['materials'][0]['title'], '候选标识')
         expect(p.locator('#mat-title')).to_have_value('候选标识')
         key = 'cognitive-model:original:2025-03-08T08:00:00.000Z'
         q = self.page(d, '/data')
@@ -1099,7 +1121,7 @@ class Flows(unittest.TestCase):
             (lambda d: d['materials'][0].update(date='2025-02-31'), '日期无效'),
         ]
         for mutate, error in variants:
-            candidate = json.loads(original)
+            candidate = library_json(original)
             mutate(candidate)
             upload(p, candidate)
             expect(p.locator('[role=alert]')).to_contain_text(error)
@@ -1144,7 +1166,7 @@ class Flows(unittest.TestCase):
                 expect(field).to_have_accessible_description('1997年11月2日')
                 click(p,'保存')
                 expect(p.locator('.basic-value').filter(has_text='1997年11月2日')).to_be_visible()
-                self.assertEqual(json.loads(raw(p))['people'][0]['birthday'],'1997-11-02')
+                self.assertEqual(library_json(raw(p))['people'][0]['birthday'],'1997-11-02')
 
     def test_r7_deletions_keep_remaining_links_consistent(self):
         data = sample()
@@ -1169,7 +1191,7 @@ class Flows(unittest.TestCase):
         click(p,'删除研究')
         click(p,'删除')
         expect(p).to_have_url(self.url+'#/person/p2')
-        saved = json.loads(raw(p))
+        saved = library_json(raw(p))
         self.assertEqual([x['id'] for x in saved['people']], ['p2'])
         self.assertEqual([(x['id'], x['personIds']) for x in saved['materials']], [('m2',[])])
         self.assertEqual([(x['id'],x['subjectPersonId'],x['subjectLabel'],x['materialIds'])
@@ -1206,7 +1228,7 @@ class Flows(unittest.TestCase):
                 click(p,'替换并导入')
                 expect(p.locator('#app-notice')).to_contain_text('导入成功')
                 committed = raw(p)
-                self.assertEqual(json.loads(committed), replacement)
+                self.assertEqual(library_json(committed), replacement)
                 p.go_back()
                 if mutation == 'same-id-person':
                     click(p,'关闭搜索')
@@ -1232,7 +1254,7 @@ class Flows(unittest.TestCase):
                 self.assertEqual(raw(p), committed)
                 q = self.page(route='/research', context=p.context)
                 q.reload()
-                self.assertEqual(json.loads(raw(q)), replacement)
+                self.assertEqual(library_json(raw(q)), replacement)
                 expect(q.locator('.rl-card-inner')).to_have_count(0)
 
     def test_f01_owned_nested_additions_survive_search_and_no_early_research(self):
@@ -1253,7 +1275,7 @@ class Flows(unittest.TestCase):
         click(p,'保存材料')
         expect(p.locator('#research-title')).to_have_value('保留原研究')
         expect(p.locator('#research-interpretation')).to_have_value('研究草稿')
-        committed = json.loads(raw(p))
+        committed = library_json(raw(p))
         added = committed['materials'][-1]
         self.assertEqual(committed['analyses'], [])
         self.assertEqual(added['personIds'], [committed['people'][-1]['id']])
@@ -1261,7 +1283,7 @@ class Flows(unittest.TestCase):
         click(p,'保存研究')
         expect(p.locator('h1')).to_have_text('保留原研究')
         p.reload()
-        saved = json.loads(raw(p))['analyses'][0]
+        saved = library_json(raw(p))['analyses'][0]
         self.assertEqual((saved['subjectPersonId'],saved['subjectLabel'],saved['materialIds']), ('p','小林',['m1',added['id']]))
 
     def test_f01_changed_material_without_replacement_blocks_original_draft(self):
@@ -1284,7 +1306,7 @@ class Flows(unittest.TestCase):
         self.assertEqual(next(ref['record']['content'] for ref in draft['originalReferences'] if ref['table']=='materials'),
                          sample()['materials'][0]['content'])
         self.assertEqual(raw(p), committed)
-        self.assertEqual(json.loads(committed)['analyses'],[])
+        self.assertEqual(library_json(committed)['analyses'],[])
 
     def test_f02_partial_edits_keep_complete_v7_objects_through_restore(self):
         data = sample()
@@ -1312,7 +1334,7 @@ class Flows(unittest.TestCase):
 
         def verify():
             p.reload()
-            self.assertEqual(without_times(json.loads(raw(p))), without_times(data))
+            self.assertEqual(without_times(library_json(raw(p))), without_times(data))
 
         expect(p.get_by_text('控件显示与原值不同。未修改时仍保留原值。').first).to_be_visible()
         p.fill('#mat-title','仅修改材料标题')
@@ -1361,13 +1383,13 @@ class Flows(unittest.TestCase):
         verify()
         p.goto(self.url+'#/data')
         exported = download(p,'导出备份')
-        self.assertEqual(without_times(json.loads(exported)),without_times(data))
+        self.assertEqual(without_times(library_json(exported)),without_times(data))
         q = self.page(route='/data')
         upload(q,exported)
         click(q,'替换并导入')
         expect(q.locator('#app-notice')).to_contain_text('导入成功')
         q.reload()
-        self.assertEqual(json.loads(raw(q)),json.loads(exported))
+        self.assertEqual(library_json(raw(q)),library_json(exported))
 
     def test_f03_formal_exports_read_persisted_bytes_and_preserve_draft(self):
         d = sample()
@@ -1409,7 +1431,7 @@ class Flows(unittest.TestCase):
         click(b,'删除')
         expect(b).to_have_url(self.url+'#/person/p')
         current = check_download()
-        result = json.loads(current)
+        result = library_json(current)
         self.assertEqual([r['id'] for r in result['analyses']],['r1'])
         self.assertEqual(result['analyses'][0]['materialIds'],['m1'])
         self.assertEqual(result['materials'][0]['content'],d['materials'][0]['content'])
@@ -1422,7 +1444,7 @@ class Flows(unittest.TestCase):
         with a.expect_download() as old:
             click(a,'当前标签页副本')
         self.assertIn('-tab-snapshot-',old.value.suggested_filename)
-        self.assertEqual(json.loads(old.value.path().read_bytes()),d)
+        self.assertEqual(library_json(old.value.path().read_bytes()),d)
         expect(a.locator('.data-overview dd')).to_have_text(['1','2','2'])
         click(a,'← 返回')
         click(a,'关闭搜索')
@@ -1435,7 +1457,7 @@ class Flows(unittest.TestCase):
         click(isolated,'替换并导入')
         expect(isolated.locator('#app-notice')).to_contain_text('导入成功')
         isolated.reload()
-        self.assertEqual(json.loads(raw(isolated)),result)
+        self.assertEqual(library_json(raw(isolated)),result)
 
     def test_f03_unverified_or_unreadable_storage_and_read_only_export(self):
         for state in ('bad-json','future','read-error','no-locks'):
@@ -1446,11 +1468,11 @@ class Flows(unittest.TestCase):
                 if state=='no-locks':
                     self.assertEqual(download(p,'导出备份'),original)
                     continue
-                replacement = '{' if state=='bad-json' else '{"schemaVersion":8}'
+                replacement = '{' if state=='bad-json' else '{"schemaVersion":9}'
                 if state=='read-error':
-                    p.evaluate("(key) => {const read=Storage.prototype.getItem; Storage.prototype.getItem=function(k){if(k===key) throw Error('拒绝读取'); return read.call(this,k);}}",KEY)
+                    p.evaluate("(key) => {const read=Storage.prototype.getItem; Storage.prototype.getItem=function(k){if(k===key) throw Error('拒绝读取'); return read.call(this,k);}}",V8_KEY)
                 else:
-                    p.evaluate('([k,v])=>localStorage.setItem(k,v)',[KEY,replacement])
+                    p.evaluate('([k,v])=>localStorage.setItem(k,v)',[V8_KEY,replacement])
                 downloads = []
                 p.on('download',lambda event: downloads.append(event))
                 click(p,'导出备份')
@@ -1476,7 +1498,7 @@ class Flows(unittest.TestCase):
                         if(k===key && wrote && once){once=false; if(mode==='throw') throw Error('回读失败'); return '{}';}
                         return read.call(this,k);
                     };
-                }""", [KEY,failure])
+                }""", [V8_KEY,failure])
                 click(p,'保存')
                 alert = p.locator('[role=alert]')
                 expect(alert).to_contain_text('无法确认写入结果')
@@ -1492,7 +1514,7 @@ class Flows(unittest.TestCase):
                     with p.expect_download() as item:
                         click(p,label)
                     self.assertIn(kind,item.value.suggested_filename)
-                    self.assertEqual(json.loads(item.value.path().read_bytes())['materials'][0]['title'],value)
+                    self.assertEqual(library_json(item.value.path().read_bytes())['materials'][0]['title'],value)
                 click(p,'重新读取主库')
                 self.assertEqual(download(p,'下载已验证的持久化主库'),committed)
                 expect(p.locator('#mat-title')).to_have_value('再次尝试但冲突')
@@ -1598,7 +1620,7 @@ class Flows(unittest.TestCase):
         a.evaluate('() => {window.releaseLock()}')
         expect(a.locator('#app-notice')).to_contain_text('已删除材料《m2》')
         expect(a).to_have_url(self.url+'#/materials/m1')
-        result = json.loads(raw(a))
+        result = library_json(raw(a))
         self.assertEqual([m['id'] for m in result['materials']],['m1'])
         self.assertEqual(result['analyses'][0]['materialIds'],['m1'])
         self.assertEqual(result['people'],d['people'])
@@ -1635,7 +1657,7 @@ class Flows(unittest.TestCase):
                     expect(p.locator('.modal-message')).to_contain_text('b.json')
                     click(p,'替换并导入')
                     expect(p.locator('#app-notice')).to_contain_text('导入成功')
-                    self.assertEqual(json.loads(raw(p)),data)
+                    self.assertEqual(library_json(raw(p)),data)
                 else:
                     expect(p.locator('dialog[open]')).to_have_count(0)
 
@@ -1705,13 +1727,13 @@ class Flows(unittest.TestCase):
                 expect(p.locator('.person-chip.active')).to_have_text('先提交的合成人物')
                 expect(p.locator('#mat-content')).to_have_value('整个材料原文\n第二行')
                 expect(p.locator('#mat-title')).to_have_value('尚未提交的材料')
-                saved = json.loads(raw(p))
+                saved = library_json(raw(p))
                 person = next(x for x in saved['people'] if x['name']=='先提交的合成人物')
                 self.assertEqual(len(saved['people']),2)
                 self.assertEqual(len(saved['materials']),2)
                 click(p,'保存材料')
                 expect(p.locator('h1')).to_have_text('尚未提交的材料')
-                material = json.loads(raw(p))['materials'][-1]
+                material = library_json(raw(p))['materials'][-1]
                 self.assertEqual((material['personIds'],material['content']),([person['id']],'整个材料原文\n第二行'))
 
     def suspend_for_search(self, p):
@@ -1797,7 +1819,7 @@ class Flows(unittest.TestCase):
         click(p, '创建')
         expect(p.locator('h1')).to_have_text('合成人物草稿')
         current = raw(p)
-        db = json.loads(current)
+        db = library_json(current)
         self.assertEqual([person['name'] for person in db['people']], ['小林', '合成人物草稿'])
         self.assertEqual((db['materials'],db['analyses']), (sample()['materials'], []))
         prompt = self.draft_dialog(p, 2)
@@ -1825,7 +1847,7 @@ class Flows(unittest.TestCase):
         p.fill('#mat-title', '独立材料草稿')
         self.suspend_for_search(p)
         self.visit_many(p, '/research', '/materials', 80)
-        self.assertEqual(json.loads(raw(p)), initial)
+        self.assertEqual(library_json(raw(p)), initial)
         replacement = sample()
         replacement['people'][0]['name'] = '乙，同 ID'
         replacement['materials'][0]['content'] = '乙的原文'
@@ -1852,7 +1874,7 @@ class Flows(unittest.TestCase):
         self.assertEqual(raw(p), committed)
         q = self.page(route='/research', context=p.context)
         expect(q.locator('h1')).to_have_text('研究库')
-        self.assertEqual(json.loads(raw(q)), replacement)
+        self.assertEqual(library_json(raw(q)), replacement)
 
     def test_f06_browser_eviction_uses_fallback_and_preserves_later_guard(self):
         for first, a, b in [('/new','/people','/new'),('/materials/m1','/materials','/materials/m1')]:
@@ -1965,7 +1987,7 @@ class Flows(unittest.TestCase):
         self.assertEqual(raw(p),original)
         p.evaluate('window.releaseLock()')
         expect(p.locator('h1')).to_have_text('进行中的人物提交')
-        committed = json.loads(raw(p))
+        committed = library_json(raw(p))
         self.assertEqual(len(committed['people']), 2)
         self.assertEqual(committed['people'][1]['name'], '进行中的人物提交')
         self.assertEqual((committed['materials'],committed['analyses']), (sample()['materials'], []))
@@ -2097,7 +2119,7 @@ class Flows(unittest.TestCase):
         expect(field).to_have_value(long_reason)
         click(p,'保存')
         expect(p).to_have_url(self.url+'#/analysis/r')
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['evidence'][0]['reasoning'],long_reason)
+        self.assertEqual(library_json(raw(p))['analyses'][0]['evidence'][0]['reasoning'],long_reason)
 
     def test_noema_new_material_and_open_research_from_core_entries(self):
         d = sample()
@@ -2110,7 +2132,7 @@ class Flows(unittest.TestCase):
             p.fill('#mat-'+key,value)
         click(p,'保存材料')
         expect(p.locator('h1')).to_have_text('人物入口材料')
-        saved = json.loads(raw(p))['materials'][-1]
+        saved = library_json(raw(p))['materials'][-1]
         self.assertEqual(saved['personIds'],['p','p2'])
         click(p,'＋ 新建研究')
         expect(p.locator('#res-subject')).to_have_value('')
@@ -2136,9 +2158,9 @@ class Flows(unittest.TestCase):
         expect(p.locator('.selected-chip')).to_be_visible()
         click(p,'保存研究')
         expect(p.locator('h1')).to_have_text('未命名研究')
-        study=json.loads(raw(p))['analyses'][-1]
+        study=library_json(raw(p))['analyses'][-1]
         self.assertEqual((study['subjectPersonId'],study['materialIds'],study['evidence']),('p',['m1'],[]))
-        self.assertEqual(json.loads(raw(p))['materials'][-1],saved)
+        self.assertEqual(library_json(raw(p))['materials'][-1],saved)
 
     def test_noema_model_and_function_entry_use_research_editor(self):
         p = self.page(sample(), '/person/p')
@@ -2156,7 +2178,7 @@ class Flows(unittest.TestCase):
         p.locator('.material-picker input[value=m1]').check()
         click(p,'保存研究')
         expect(p.locator('h1')).to_have_text('未命名研究')
-        result=json.loads(raw(p))['analyses'][0]
+        result=library_json(raw(p))['analyses'][0]
         self.assertEqual((result['subjectPersonId'],result['materialIds'],result['evidence'][0]['function']),('p',['m1'],'Ti'))
 
     def test_noema_tag_entry_composition_paste_and_historical_values(self):
@@ -2185,7 +2207,7 @@ class Flows(unittest.TestCase):
         field.fill('保存一，保存二')
         click(p,'保存')
         expect(p.locator('h1')).to_have_text('m1')
-        self.assertEqual(json.loads(raw(p))['materials'][0]['tags'],
+        self.assertEqual(library_json(raw(p))['materials'][0]['tags'],
             ['旧,标签','重复','重复','输入法','普通一','普通二','粘贴一','粘贴二','新,原样','保存一','保存二'])
 
     def test_noema_toast_and_advanced_recovery_are_separate(self):
@@ -2531,7 +2553,7 @@ class Flows(unittest.TestCase):
         p.fill('#research-interpretation','只更新研究笔记')
         click(p,'保存')
         expect(p.locator('h1')).to_have_text('历史重复证据')
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['evidence'],evidence)
+        self.assertEqual(library_json(raw(p))['analyses'][0]['evidence'],evidence)
         p.goto(self.url+'#/person/p/function/Ti')
         expect(breakdown).to_have_text(expected_stats)
 
@@ -2542,15 +2564,15 @@ class Flows(unittest.TestCase):
         expect(p.locator('h1')).to_have_text('历史重复证据')
         p.reload()
         updated = [evidence[0],dict(evidence[1],strength=5,reasoning='新理由'),evidence[2]]
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['evidence'],updated)
+        self.assertEqual(library_json(raw(p))['analyses'][0]['evidence'],updated)
         p.goto(self.url+'#/data')
         backup = download(p,'导出备份')
         other = self.page(route='/data')
         upload(other,backup)
         click(other,'替换并导入')
         expect(other.locator('#app-notice')).to_contain_text('导入成功')
-        self.assertEqual(json.loads(raw(other)),json.loads(backup))
-        self.assertEqual(json.loads(raw(other))['analyses'][0]['evidence'],updated)
+        self.assertEqual(library_json(raw(other)),library_json(backup))
+        self.assertEqual(library_json(raw(other))['analyses'][0]['evidence'],updated)
 
     def test_f11_removed_capacity_can_be_reused_when_all_functions_are_present(self):
         d = sample()
@@ -2614,10 +2636,10 @@ class Flows(unittest.TestCase):
         click(p, '＋ 新建材料')
         expect(p).to_have_url(self.url + '#/materials/new')
         self.assertIsNone(raw(p))
-        q = self.page('{"schemaVersion":8}', '/people')
+        q = self.page('{"schemaVersion":9}', '/people')
         expect(q.locator('h1')).to_have_text('本地资料保护模式')
         expect(q.locator('.archive-nav')).to_have_count(0)
-        self.assertEqual(raw(q), '{"schemaVersion":8}')
+        self.assertEqual(raw(q), '{"schemaVersion":9}')
 
     def test_B01_all_entries(self):
         p = self.page(sample(), '/person/p/add-analysis')
@@ -2628,7 +2650,7 @@ class Flows(unittest.TestCase):
         click(p, '＋ 添加八维证据')
         click(p, '保存研究')
         expect(p.locator('h1')).to_have_text('未命名研究')
-        route = '/analysis/' + json.loads(raw(p))['analyses'][0]['id']
+        route = '/analysis/' + library_json(raw(p))['analyses'][0]['id']
         for start, selector in [('/research', '.rl-card-inner'), ('/person/p', '.research-item-title'),
                                 ('/materials/m1', '[title=查看研究]'), ('/person/p/function/Se', '.related-title')]:
             p.goto(self.url + '#' + start)
@@ -2651,7 +2673,7 @@ class Flows(unittest.TestCase):
         click(q, '删除研究')
         q.click('.modal .btn-danger')
         expect(q.locator('.person-name')).to_have_text('小林')
-        self.assertEqual(len(json.loads(raw(q))['materials']), 2)
+        self.assertEqual(len(library_json(raw(q))['materials']), 2)
 
     def test_B02_quota_retry(self):
         p = self.page(route='/new')
@@ -2664,18 +2686,18 @@ class Flows(unittest.TestCase):
         expect(p.locator('[role=alert]')).to_contain_text('失败')
         expect(p.locator('#person-name')).to_have_value('配额测试')
         self.assertIsNone(raw(p))
-        draft = json.loads(download(p, '导出未保存副本'))
+        draft = library_json(download(p, '导出未保存副本'))
         self.assertEqual(draft['people'][0]['name'], '配额测试')
         p.evaluate("localStorage.removeItem('test-fill')")
         click(p, '创建')
         expect(p.locator('.person-name')).to_have_text('配额测试')
         p.reload()
-        self.assertEqual(len(json.loads(raw(p))['people']), 1)
+        self.assertEqual(len(library_json(raw(p))['people']), 1)
 
     def test_B03_invalid_import_and_cancel(self):
         p = self.page(sample())
         original = raw(p)
-        for value in ['{', {'schemaVersion': 6}, {'schemaVersion': 8},
+        for value in ['{', {'schemaVersion': 6}, {'schemaVersion': 9},
                       json.dumps(sample()).replace('"modelSnapshots": []', '"modelSnapshots": [1e999]')]:
             upload(p, value)
             expect(p.locator('[role=alert]')).to_contain_text('导入失败')
@@ -2688,15 +2710,16 @@ class Flows(unittest.TestCase):
 
     def test_B04_startup(self):
         original = json.dumps(v1(), indent=2)
-        p = self.page(original)
-        self.assertEqual(raw(p), original)
+        p = self.page(original, legacy=True)
+        self.assertIsNone(raw(p))
+        self.assertEqual(p.evaluate("key => localStorage.getItem(key)", LEGACY_KEY), original)
         click(p, '备份并迁移')
         expect(p.locator('.person-card-title')).to_have_text('旧档案')
         p.goto(self.url + '#/data')
         p.locator('.recovery-options > summary').click()
         p.locator('.recovery-options .archive-panel summary').click()
         self.assertEqual(download(p, '下载原件'), original)
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['material_migrated_o1'])
+        self.assertEqual(library_json(raw(p))['analyses'][0]['materialIds'], ['material_migrated_o1'])
 
     def test_B05_interleaved(self):
         p = self.page(route='/new')
@@ -2708,8 +2731,8 @@ class Flows(unittest.TestCase):
         click(q, '创建')
         expect(q.locator('[role=alert]')).to_contain_text('冲突')
         expect(q.locator('#person-name')).to_have_value('乙')
-        self.assertEqual(json.loads(raw(q))['people'][0]['name'], '甲')
-        self.assertEqual(json.loads(download(q, '导出未保存副本'))['people'][0]['name'], '乙')
+        self.assertEqual(library_json(raw(q))['people'][0]['name'], '甲')
+        self.assertEqual(library_json(download(q, '导出未保存副本'))['people'][0]['name'], '乙')
 
     def test_B06_roundtrip(self):
         p = self.page(route='/materials/new')
@@ -2725,8 +2748,8 @@ class Flows(unittest.TestCase):
         click(q, '替换并导入')
         expect(q.locator('#app-notice')).to_contain_text('导入成功')
         q.reload()
-        self.assertEqual(json.loads(raw(q))['materials'], json.loads(raw(p))['materials'])
-        self.assertEqual(json.loads(raw(q))['materials'][0]['tags'], tags)
+        self.assertEqual(library_json(raw(q))['materials'], library_json(raw(p))['materials'])
+        self.assertEqual(library_json(raw(q))['materials'][0]['tags'], tags)
 
     def test_B02_inline_and_failed_research(self):
         p = self.page(route='/materials/new')
@@ -2754,11 +2777,11 @@ class Flows(unittest.TestCase):
         upload(q, backup)
         click(q, '替换并导入')
         expect(q.locator('#app-notice')).to_contain_text('导入成功')
-        self.assertEqual(json.loads(raw(q))['analyses'][0]['interpretation'], '观察草稿')
+        self.assertEqual(library_json(raw(q))['analyses'][0]['interpretation'], '观察草稿')
         p.evaluate('() => { Storage.prototype.setItem = window.write; }')
         click(p, '保存研究')
         expect(p.locator('.research-body')).to_have_text('观察草稿')
-        self.assertEqual(len(json.loads(raw(p))['analyses']), 1)
+        self.assertEqual(len(library_json(raw(p))['analyses']), 1)
 
     def test_B02_inline_failure_and_messages(self):
         p = self.page(route='/materials/new')
@@ -2774,7 +2797,7 @@ class Flows(unittest.TestCase):
         expect(p.locator('#quick-person-name')).to_have_value('人物未保存')
         expect(p.locator('#mat-content')).to_have_value('材料未提交')
         self.assertIsNone(raw(p))
-        candidate = json.loads(download(p, '导出未保存副本'))
+        candidate = library_json(download(p, '导出未保存副本'))
         self.assertEqual(candidate['people'][0]['name'], '人物未保存')
         p.evaluate('() => { Storage.prototype.setItem = window.write; }')
         click(p, '创建并选中')
@@ -2806,10 +2829,10 @@ class Flows(unittest.TestCase):
         p.evaluate('() => { Storage.prototype.setItem = window.write; }')
         click(p, '确认添加')
         expect(p.locator('.research-material-item')).to_have_count(2)
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['m1', 'm2'])
+        self.assertEqual(library_json(raw(p))['analyses'][0]['materialIds'], ['m1', 'm2'])
 
     def test_B03_startup_guards_and_export(self):
-        for value in ['{', '{"schemaVersion":8}', '{"schemaVersion":6}', '{"schemaVersion":7}']:
+        for value in ['{', '{"schemaVersion":9}', '{"schemaVersion":6}', '{"schemaVersion":7}']:
             p = self.page(value, '/new')
             expect(p.locator('h1')).to_have_text('本地资料保护模式')
             expect(p.locator('#person-name')).to_have_count(0)
@@ -2825,12 +2848,13 @@ class Flows(unittest.TestCase):
             window.write.call(this,k,v);
           };
         }"""
-        p = self.page(v1())
-        original = raw(p)
+        p = self.page(v1(), legacy=True)
+        original = p.evaluate("key => localStorage.getItem(key)", LEGACY_KEY)
         p.evaluate(failure)
         click(p, '备份并迁移')
         expect(p.locator('[role=alert]')).to_contain_text('备份空间不足')
-        self.assertEqual(raw(p), original)
+        self.assertIsNone(raw(p))
+        self.assertEqual(p.evaluate('key => localStorage.getItem(key)', LEGACY_KEY), original)
         expect(p.locator('h1')).to_have_text('待迁移的本地资料')
         p.evaluate('() => { Storage.prototype.setItem = window.write; }')
         click(p, '备份并迁移')
@@ -2847,7 +2871,7 @@ class Flows(unittest.TestCase):
         expect(q.locator('h1')).to_have_text('数据管理')
         q.evaluate("""() => {
           Storage.prototype.setItem = function(k,v) {
-            if(k==='cognitive-model:data') throw new Error('备份后写入失败');
+            if(k==='cognitive-model:data:v8') throw new Error('备份后写入失败');
             window.write.call(this,k,v);
           };
         }""")
@@ -2867,7 +2891,7 @@ class Flows(unittest.TestCase):
         click(restored, '替换并导入')
         expect(restored.locator('#app-notice')).to_contain_text('导入成功')
         expect(restored.locator('h1')).to_have_text('数据管理')
-        self.assertEqual(json.loads(raw(restored))['analyses'][0]['materialIds'], ['material_migrated_o1'])
+        self.assertEqual(library_json(raw(restored))['analyses'][0]['materialIds'], ['material_migrated_o1'])
 
     def test_B04_detached_requires_consent(self):
         d = sample()
@@ -2883,7 +2907,7 @@ class Flows(unittest.TestCase):
         click(p, '关联这份材料')
         click(p, '确认关联')
         expect(p.locator('.research-material-item')).to_have_count(1)
-        self.assertEqual(json.loads(raw(p))['analyses'][0]['materialIds'], ['material_migrated_1'])
+        self.assertEqual(library_json(raw(p))['analyses'][0]['materialIds'], ['material_migrated_1'])
 
     def test_B05_stale_edit_and_delete(self):
         p = self.page(sample(), '/person/p/edit')
@@ -2918,7 +2942,7 @@ class Flows(unittest.TestCase):
             tab.wait_for_selector('.person-name, .banner-error')
         winner, loser = (p, q) if p.locator('.person-name').count() else (q, p)
         expect(loser.locator('[role=alert]')).to_contain_text('冲突')
-        people = json.loads(raw(p))['people']
+        people = library_json(raw(p))['people']
         self.assertEqual(len(people), 1)
         expect(winner.locator('.person-name')).to_have_text(people[0]['name'])
         self.assertNotEqual(loser.input_value('#person-name'), people[0]['name'])
@@ -2958,7 +2982,7 @@ class Flows(unittest.TestCase):
         click(p, '替换并导入')
         expect(p.locator('[role=alert]')).to_contain_text('冲突')
         self.assertEqual(raw(p), current)
-        candidate = json.loads(download(p, '导出未保存副本'))
+        candidate = library_json(download(p, '导出未保存副本'))
         self.assertEqual(candidate['people'][0]['name'], '旧档案')
         self.assertEqual(p.evaluate("Object.keys(localStorage).filter(k=>k.includes(':original:'))"), [])
 
@@ -2978,7 +3002,7 @@ class Flows(unittest.TestCase):
         upload(q, download(p, '导出备份'))
         click(q, '替换并导入')
         expect(q.locator('#app-notice')).to_contain_text('导入成功')
-        data = json.loads(raw(q))
+        data = library_json(raw(q))
         self.assertEqual(data['materials'][0]['tags'], tags + ['新标签'])
         self.assertEqual(data['materials'][0]['content'], d['materials'][0]['content'])
         self.assertEqual(data['materials'][0]['extra'], '保留扩展字段')

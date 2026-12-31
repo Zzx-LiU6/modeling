@@ -1,5 +1,6 @@
 import type {
   AppData,
+  Library,
   Person,
   Material,
   Analysis,
@@ -8,7 +9,7 @@ import type {
   MaterialFilters,
 } from "./types/model";
 import type { PersonType } from "./types/enums";
-import { STORAGE_KEY, loadData, saveData, type LoadResult } from "./core/storage";
+import { loadData, saveData, storageMatches, type LoadResult } from "./core/storage";
 import { createEmptyAppData } from "./core/schema";
 import { checkEvidenceMultiplicity } from "./core/evidence";
 import { generateId } from "./utils/id";
@@ -29,7 +30,7 @@ export interface NewPersonInput {
 export type UpdatePersonInput = Partial<NewPersonInput>;
 
 export interface NewMaterialInput {
-  date: string;
+  date?: string;
   source: string;
   title: string;
   content: string;
@@ -76,8 +77,8 @@ export class Store {
     return this.base;
   }
 
-  getData(): AppData {
-    return this.data;
+  getData(): Library {
+    return this.data.library;
   }
 
   editorVersion(): EditorVersion {
@@ -90,13 +91,13 @@ export class Store {
 
   readPersistedSnapshot() {
     const snapshot = loadData();
-    return { snapshot, stale: snapshot.kind === "unavailable" || snapshot.raw !== this.base.raw };
+    return { snapshot, stale: snapshot.kind === "unavailable" || snapshot.kind !== this.base.kind || snapshot.raw !== this.base.raw };
   }
 
   committedRaw(): string | null { return this.base.raw; }
 
   editorStorageMatches(): boolean {
-    try { return localStorage.getItem(STORAGE_KEY) === this.base.raw; }
+    try { return ("data" in this.base || this.base.kind === "migration") && storageMatches(this.base); }
     catch { return false; }
   }
 
@@ -141,15 +142,16 @@ export class Store {
     redraw = true, addition?: Addition
   ): Promise<boolean> {
     if (this.busy) return false;
-    if (!("data" in this.base) && operation !== "migration") {
+    if (!("data" in this.base) && this.base.kind !== "migration") {
       this.setError("本地数据未就绪，已禁止写入。");
       return false;
     }
+    if ((operation === "migration") !== (this.base.kind === "migration")) return false;
     this.busy = true;
     this.onBusy?.(true);
     try {
-      if (operation === "edit") candidate.app.updatedAt = new Date().toISOString();
-      const result = await saveData(candidate, this.base.raw, operation !== "edit");
+      if (operation === "edit") candidate.library.app.updatedAt = new Date().toISOString();
+      const result = await saveData(candidate, this.base, operation !== "edit");
       if (!result.ok) {
         this.onMessage?.("error", result.error, candidate, result.verificationPending);
         return false;
@@ -188,7 +190,7 @@ export class Store {
   /* ---------------- People ---------------- */
 
   getPeople(): Person[] {
-    return [...this.data.people].sort((a, b) => {
+    return [...this.data.library.people].sort((a, b) => {
       const pa = a.pinned ? 1 : 0;
       const pb = b.pinned ? 1 : 0;
       if (pa !== pb) return pb - pa;
@@ -199,11 +201,12 @@ export class Store {
   }
 
   getPerson(id: string): Person | undefined {
-    return this.data.people.find((p) => p.id === id);
+    return this.data.library.people.find((p) => p.id === id);
   }
 
   async addPerson(input: NewPersonInput, inline = false): Promise<Person | undefined> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     const now = new Date().toISOString();
     const person: Person = {
       id: generateId("person"),
@@ -217,11 +220,12 @@ export class Store {
       updatedAt: now,
     };
     data.people.push(person);
-    return await this.persist(data, "edit", !inline, { table: "people", id: person.id }) ? person : undefined;
+    return await this.persist(candidate, "edit", !inline, { table: "people", id: person.id }) ? person : undefined;
   }
 
   async updatePerson(id: string, input: UpdatePersonInput): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     const person = data.people.find((p) => p.id === id);
     if (!person) return false;
     const now = new Date().toISOString();
@@ -237,11 +241,12 @@ export class Store {
         if (a.subjectPersonId === id) a.subjectLabel = person.name;
       }
     }
-    return this.persist(data);
+    return this.persist(candidate);
   }
 
   async togglePersonPin(id: string): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     const person = data.people.find((p) => p.id === id);
     if (!person) return false;
     if (person.pinned) {
@@ -249,11 +254,12 @@ export class Store {
     } else {
       person.pinned = true;
     }
-    return this.persist(data);
+    return this.persist(candidate);
   }
 
   async deletePerson(id: string): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     data.people = data.people.filter((p) => p.id !== id);
     const now = new Date().toISOString();
 
@@ -270,21 +276,21 @@ export class Store {
         a.updatedAt = now;
       }
     }
-    return this.persist(data);
+    return this.persist(candidate);
   }
 
   /* ---------------- Materials ---------------- */
 
   getMaterials(): Material[] {
-    return [...this.data.materials].sort(byMaterialDate);
+    return [...this.data.library.materials].sort(byMaterialDate);
   }
 
   getMaterial(id: string): Material | undefined {
-    return this.data.materials.find((m) => m.id === id);
+    return this.data.library.materials.find((m) => m.id === id);
   }
 
   getMaterialsForPerson(personId: string): Material[] {
-    return this.data.materials.filter(m => m.personIds.includes(personId)).sort(byMaterialDate);
+    return this.data.library.materials.filter(m => m.personIds.includes(personId)).sort(byMaterialDate);
   }
 
   getPersonsForMaterial(materialId: string): Person[] {
@@ -296,7 +302,7 @@ export class Store {
 
   getAllSources(): string[] {
     const set = new Set<string>();
-    for (const m of this.data.materials) {
+    for (const m of this.data.library.materials) {
       if (m.source) set.add(m.source);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
@@ -304,7 +310,7 @@ export class Store {
 
   getAllTags(): string[] {
     const set = new Set<string>();
-    for (const m of this.data.materials) {
+    for (const m of this.data.library.materials) {
       for (const t of m.tags) set.add(t);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
@@ -316,8 +322,8 @@ export class Store {
     return list.filter((m) => {
       if (filters.source && m.source !== filters.source) return false;
       if (filters.tag && !m.tags.includes(filters.tag)) return false;
-      if (filters.dateFrom && m.date < filters.dateFrom) return false;
-      if (filters.dateTo && m.date > filters.dateTo) return false;
+      if (filters.dateFrom && (!m.date || m.date < filters.dateFrom)) return false;
+      if (filters.dateTo && (!m.date || m.date > filters.dateTo)) return false;
       if (filters.personIds && filters.personIds.length > 0) {
         for (const pid of filters.personIds) {
           if (!m.personIds.includes(pid)) return false;
@@ -334,7 +340,8 @@ export class Store {
   }
 
   async addMaterial(input: NewMaterialInput): Promise<Material | undefined> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     const now = new Date().toISOString();
     const material: Material = {
       id: generateId("material"),
@@ -355,11 +362,12 @@ export class Store {
       if (person) person.updatedAt = now;
     }
 
-    return await this.persist(data, "edit", true, { table: "materials", id: material.id }) ? material : undefined;
+    return await this.persist(candidate, "edit", true, { table: "materials", id: material.id }) ? material : undefined;
   }
 
   async updateMaterial(id: string, input: UpdateMaterialInput): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     const material = data.materials.find((m) => m.id === id);
     if (!material) return false;
     const now = new Date().toISOString();
@@ -377,11 +385,12 @@ export class Store {
       if (person) person.updatedAt = now;
     }
 
-    return this.persist(data);
+    return this.persist(candidate);
   }
 
   async deleteMaterial(id: string): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     data.materials = data.materials.filter((m) => m.id !== id);
     const now = new Date().toISOString();
     for (const a of data.analyses) {
@@ -390,17 +399,17 @@ export class Store {
         a.updatedAt = now;
       }
     }
-    return this.persist(data);
+    return this.persist(candidate);
   }
 
   /* ---------------- Analyses ---------------- */
 
   getAnalysis(id: string): Analysis | undefined {
-    return this.data.analyses.find((a) => a.id === id);
+    return this.data.library.analyses.find((a) => a.id === id);
   }
 
   getAnalysesForMaterial(materialId: string): Analysis[] {
-    return this.data.analyses
+    return this.data.library.analyses
       .filter((a) => a.materialIds.includes(materialId))
       .sort(
         (a, b) =>
@@ -409,7 +418,7 @@ export class Store {
   }
 
   getAnalysesForPerson(personId: string): Analysis[] {
-    return this.data.analyses.filter((a) => a.subjectPersonId === personId);
+    return this.data.library.analyses.filter((a) => a.subjectPersonId === personId);
   }
 
   getMaterialsForAnalysis(analysisId: string): Material[] {
@@ -422,7 +431,8 @@ export class Store {
 
   async addAnalysis(input: NewAnalysisInput): Promise<Analysis | undefined> {
     checkEvidenceMultiplicity(input.evidence);
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     if (!input.materialIds.length) throw new Error("请至少选择一份相关材料。");
     const person = data.people.find(
       (p) => p.id === input.subjectPersonId
@@ -451,11 +461,12 @@ export class Store {
     }
     person.updatedAt = now;
 
-    return await this.persist(data) ? analysis : undefined;
+    return await this.persist(candidate) ? analysis : undefined;
   }
 
   async updateAnalysis(id: string, input: UpdateAnalysisInput): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     const analysis = data.analyses.find((a) => a.id === id);
     if (!analysis) return false;
     if (input.evidence !== undefined) checkEvidenceMultiplicity(input.evidence, analysis.evidence);
@@ -493,11 +504,12 @@ export class Store {
       if (m) m.updatedAt = now;
     }
 
-    return this.persist(data);
+    return this.persist(candidate);
   }
 
   async addMaterialsToAnalysis(analysisId: string, materialIds: string[]): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     const analysis = data.analyses.find((a) => a.id === analysisId);
     if (!analysis) return false;
     const now = new Date().toISOString();
@@ -511,11 +523,12 @@ export class Store {
       const m = data.materials.find((mm) => mm.id === mid);
       if (m) m.updatedAt = now;
     }
-    return this.persist(data);
+    return this.persist(candidate);
   }
 
   async removeMaterialFromAnalysis(analysisId: string, materialId: string): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     const analysis = data.analyses.find((a) => a.id === analysisId);
     if (!analysis) return false;
     const now = new Date().toISOString();
@@ -523,13 +536,14 @@ export class Store {
       (mid) => mid !== materialId
     );
     analysis.updatedAt = now;
-    return this.persist(data);
+    return this.persist(candidate);
   }
 
   async deleteAnalysis(id: string): Promise<boolean> {
-    const data = this.draft();
+    const candidate = this.draft();
+    const data = candidate.library;
     data.analyses = data.analyses.filter((a) => a.id !== id);
-    return this.persist(data);
+    return this.persist(candidate);
   }
 }
 

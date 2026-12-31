@@ -85,7 +85,7 @@ export function renderMaterialDetail(
   const index = el("section", { class: "material-meta", "aria-label": "材料信息" });
   const facts = el("dl", { class: "detail-facts" }, [
     el("dt", {}, ["来源"]), el("dd", {}, [material.source || "未填写"]),
-    el("dt", {}, ["发生日期"]), el("dd", {}, [el("time", { datetime: material.date }, [formatCalendarDate(material.date)])]),
+    el("dt", {}, ["发生日期"]), el("dd", {}, [material.date ? el("time", { datetime: material.date }, [formatCalendarDate(material.date)]) : "未记录"]),
   ]);
   const people = el("dd", { class: "detail-chips" });
   for (const person of relatedPeople) {

@@ -1,7 +1,7 @@
 import type { AppData } from "../types/model";
 import { SCHEMA_VERSION } from "./schema";
 import { migrateToCurrent } from "./migrations";
-import { assertCurrent } from "./validation";
+import { assertCurrent } from "./v8";
 
 export interface ValidationResult {
   data?: AppData;

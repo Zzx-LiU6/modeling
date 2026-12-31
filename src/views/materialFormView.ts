@@ -31,8 +31,9 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
     list: "material-source-history" });
   const readSource = readText(source, editing?.source, "");
   const sources = el("datalist", { id: "material-source-history" }, store.getAllSources().map(s => el("option", { value: s })));
-  const date = el("input", { id: "mat-date", type: "date", "aria-required": "true", "aria-describedby": "mat-date-help" });
-  date.value = editing?.date ?? todayISO();
+  const dateRequired = !editing || Boolean(editing.date);
+  const date = el("input", { id: "mat-date", type: "date", "aria-required": String(dateRequired), "aria-describedby": "mat-date-help" });
+  date.value = editing ? editing.date ?? "" : todayISO();
   const dateHelp = el("p", { id: "mat-date-help", class: "hint" });
   const updateDateHelp = () => {
     dateHelp.textContent = date.value ? formatCalendarDate(date.value) : "请选择年、月、日。";
@@ -43,7 +44,7 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
   const tags = tagEditor(editing?.tags ?? []);
   const errors = feedback("material-error");
   const metadata = editorSection("归档信息",
-    labeled("发生日期（必填）", date), dateHelp, labeled(editing?.source === "" ? "来源" : "来源（必填）", source), sources, tags.node);
+    labeled(dateRequired ? "发生日期（必填）" : "发生日期", date), dateHelp, labeled(editing?.source === "" ? "来源" : "来源（必填）", source), sources, tags.node);
   const form = el("form", { class: "form archive-editor material-editor" }, [
     el("div", { class: "editor-columns" }, [
       el("div", { class: "editor-stack" }, [
@@ -63,7 +64,7 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
       body = body.replace(/\n/g, "\r\n");
     }
     return {
-      date: date.value, source: readSource(), title: readTitle(), content: body,
+      date: date.value || undefined, source: readSource(), title: readTitle(), content: body,
       tags: tags.values(), personIds: [...people.selected],
     };
   };
@@ -72,7 +73,7 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
     const input = values();
     if (!input.title.trim()) { errors.show("请填写标题。", title); return; }
     if (!input.content.trim()) { errors.show("请填写原始材料。", content); return; }
-    if (!input.date) { errors.show("请填写发生日期。", date); return; }
+    if (dateRequired && !input.date) { errors.show("请填写发生日期。", date); return; }
     if (!input.source.trim() && input.source !== editing?.source && editing?.source !== "") {
       errors.show("请填写来源。", source); return;
     }

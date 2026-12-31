@@ -1,4 +1,4 @@
-export function formatDate(iso: string): string {
+export function formatDate(iso?: string): string {
   if (!iso) return "";
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const d = new Date(iso);
@@ -9,7 +9,8 @@ export function formatDate(iso: string): string {
   return `${y}-${m}-${day}`;
 }
 
-export function formatCalendarDate(iso: string): string {
+export function formatCalendarDate(iso?: string): string {
+  if (!iso) return "";
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   return match ? `${match[1]}年${Number(match[2])}月${Number(match[3])}日` : iso;
 }

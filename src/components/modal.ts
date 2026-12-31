@@ -56,7 +56,7 @@ export function showModal(options: ModalOptions): () => void {
     if (!origin.current() || !modal.open) { expire(); return; }
     if (!dismiss(true)) return;
     if (!store.editorVersionMatches(baseline) || !store.editorStorageMatches()
-        || targets.some(([table, id]) => !baseline.data[table].some(record => record.id === id))) {
+        || targets.some(([table, id]) => !baseline.data.library[table].some(record => record.id === id))) {
       if (options.operation === "import") options.onStale();
       else store.setError("操作冲突。资料已变更或目标已不可用，请核对后重新确认。");
       return;

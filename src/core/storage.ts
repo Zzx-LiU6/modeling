@@ -1,9 +1,11 @@
 import type { AppData } from "../types/model";
 import { createEmptyAppData, SCHEMA_VERSION } from "./schema";
 import { migrateToCurrent } from "./migrations";
-import { assertCurrent, parseLibraryJSON, record } from "./validation";
+import { assertCurrent } from "./v8";
+import { check, parseLibraryJSON, record } from "./validation";
 
-export const STORAGE_KEY = "cognitive-model:data";
+export const STORAGE_KEY = "cognitive-model:data:v8";
+export const LEGACY_STORAGE_KEY = "cognitive-model:data";
 export const BACKUP_PREFIX = "cognitive-model:original:";
 
 export type LoadResult =
@@ -13,11 +15,17 @@ export type LoadResult =
 
 export type SaveResult = { ok: true; raw: string } | { ok: false; error: string; verificationPending?: true };
 
-// A read must never normalize or write back the only copy of a library.
+type WriteBaseline = Pick<Extract<LoadResult, { kind: "empty" | "ready" }>, "kind" | "raw">
+  | Pick<Extract<LoadResult, { kind: "migration" }>, "kind" | "raw">;
+
+// Read the authoritative key first. A present but invalid value never falls back.
 export function loadData(): LoadResult {
   let raw: string | null;
+  let legacy: boolean;
   try {
     raw = localStorage.getItem(STORAGE_KEY);
+    legacy = raw === null;
+    if (legacy) raw = localStorage.getItem(LEGACY_STORAGE_KEY);
   } catch (err) {
     return { kind: "unavailable", raw: null, error: "无法读取本地存储：" + String(err) };
   }
@@ -25,17 +33,25 @@ export function loadData(): LoadResult {
   try {
     const parsed = parseLibraryJSON(raw);
     const version = record(parsed, "数据").schemaVersion;
-    if (typeof version !== "number") throw new Error("缺少有效的 schemaVersion。");
+    check(typeof version === "number" && Number.isInteger(version), "缺少有效的 schemaVersion。");
     if (version > SCHEMA_VERSION) {
       return { kind: "future", raw, error: `数据版本 v${version} 较新，请用支持该版本的应用打开。` };
     }
-    const data = migrateToCurrent(parsed);
-    return version === SCHEMA_VERSION
-      ? { kind: "ready", raw, data }
-      : { kind: "migration", raw, version, candidate: data };
+    if (!legacy) {
+      assertCurrent(parsed);
+      return { kind: "ready", raw, data: parsed };
+    }
+    check(version < SCHEMA_VERSION, "旧主库键包含非旧版数据，请下载原件后核对。");
+    return { kind: "migration", raw, version, candidate: migrateToCurrent(parsed) };
   } catch (err) {
     return { kind: "damaged", raw, error: "本地数据校验失败：" + (err as Error).message };
   }
+}
+
+export function storageMatches(base: WriteBaseline): boolean {
+  const current = localStorage.getItem(STORAGE_KEY);
+  if (base.kind === "ready") return current === base.raw;
+  return current === null && localStorage.getItem(LEGACY_STORAGE_KEY) === base.raw;
 }
 
 export function canWrite(): boolean {
@@ -58,7 +74,7 @@ function protectOriginal(raw: string) {
 }
 
 export async function saveData(
-  candidate: AppData, expectedRaw: string | null, protect = false
+  candidate: AppData, base: WriteBaseline, protect = false
 ): Promise<SaveResult> {
   try {
     assertCurrent(candidate);
@@ -67,11 +83,14 @@ export async function saveData(
 
     // All cooperating tabs compare the complete base and commit inside the same
     // exclusive lock. No awaits or dialogs between the read and the atomic setItem.
-    return await navigator.locks.request(STORAGE_KEY, { mode: "exclusive", ifAvailable: true }, lock => {
-      if (!lock || localStorage.getItem(STORAGE_KEY) !== expectedRaw) {
+    return await navigator.locks.request(LEGACY_STORAGE_KEY, { mode: "exclusive", ifAvailable: true }, lock => {
+      if (!lock || !storageMatches(base)) {
         throw new Error("写入冲突。请先导出未保存副本，再重新加载并人工核对。");
       }
-      if (protect && expectedRaw !== null) protectOriginal(expectedRaw);
+      if ((protect || base.kind === "migration") && base.raw !== null) {
+        protectOriginal(base.raw);
+        if (!storageMatches(base)) throw new Error("写入冲突。备份期间资料库已变化，请重新加载并核对。");
+      }
       localStorage.setItem(STORAGE_KEY, raw);
       try {
         if (localStorage.getItem(STORAGE_KEY) === raw) return { ok: true as const, raw };

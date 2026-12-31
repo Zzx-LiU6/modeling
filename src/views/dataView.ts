@@ -13,7 +13,8 @@ import { preview, appendBackups } from "../components/dataSafety";
 import { showModal } from "../components/modal";
 
 export function renderData(container: HTMLElement) {
-  const data = store.getData();
+  const snapshot = store.editorVersion().data;
+  const data = snapshot.library;
   const tabRaw = store.committedRaw();
   const originals = readableBackups();
   const readStatus = el("p", { "aria-live": "polite" });
@@ -26,7 +27,7 @@ export function renderData(container: HTMLElement) {
       ["人物", data.people.length], ["材料", data.materials.length], ["研究", data.analyses.length],
     ]),
     statistics("data-metadata", [
-      ["格式版本", "v" + data.schemaVersion], ["可读本地原件", originals?.length ?? "无法读取"],
+      ["格式版本", "v" + snapshot.schemaVersion], ["可读本地原件", originals?.length ?? "无法读取"],
       ["模型快照", data.modelSnapshots.length],
     ]),
   ]);
@@ -38,7 +39,7 @@ export function renderData(container: HTMLElement) {
   });
   actions.appendChild(exportBtn);
   const oldExport = el("button", { class: "btn", type: "button" }, ["当前标签页副本"]);
-  oldExport.onclick = () => downloadJSON(snapshotFilename("tab-snapshot"), tabRaw ?? exportAppData(data));
+  oldExport.onclick = () => downloadJSON(snapshotFilename("tab-snapshot"), tabRaw ?? exportAppData(snapshot));
 
   const importBtn = el("button", { class: "btn" }, ["导入备份"]);
   const fileInput = el("input", {

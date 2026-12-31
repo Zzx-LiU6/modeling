@@ -1,6 +1,5 @@
-import type { AppData } from "../types/model";
+import type { Library } from "../types/model";
 import { COGNITIVE_FUNCTIONS, PERSON_TYPES } from "../types/enums";
-import { SCHEMA_VERSION } from "./schema";
 
 type Row = Record<string, unknown>;
 
@@ -24,7 +23,7 @@ export function record(value: unknown, path: string): Row {
   return value as Row;
 }
 
-function list(value: unknown, path: string): unknown[] {
+export function list(value: unknown, path: string): unknown[] {
   check(Array.isArray(value), path + " 需要数组。");
   return value;
 }
@@ -38,7 +37,7 @@ export function text(value: unknown, path: string): string {
   return value;
 }
 
-function optional(row: Row, path: string, fields: string[]) {
+export function optional(row: Row, path: string, fields: string[]) {
   for (const key of fields) {
     check(row[key] === undefined || typeof row[key] === "string", path + "." + key + " 需要文本。");
   }
@@ -51,7 +50,7 @@ function timestamps(row: Row, path: string) {
   }
 }
 
-function entity(row: Row, ids: Set<string>, path: string): string {
+export function entity(row: Row, ids: Set<string>, path: string): string {
   const id = text(row.id, path + ".id");
   check(id === id.trim() && !ids.has(id), path + " 的 ID 重复或含首尾空白。");
   // IDs also have to survive the hash router, independently of tag length.
@@ -71,9 +70,8 @@ function links(value: unknown, targets: Set<string>, path: string) {
 }
 
 // Validate in place without projecting onto a list of known fields. Never filter invalid rows.
-export function assertCurrent(input: unknown): asserts input is AppData {
-  const root = record(input, "数据");
-  check(root.schemaVersion === SCHEMA_VERSION, "需要当前版本数据。");
+export function validateLibrary(input: unknown, requireMaterialDate: boolean) {
+  const root = record(input, "资料库");
   timestamps(record(root.app, "app"), "app");
   list(root.modelSnapshots, "modelSnapshots");
 
@@ -92,9 +90,11 @@ export function assertCurrent(input: unknown): asserts input is AppData {
   for (const [i, m] of rows(root.materials, "materials").entries()) {
     const path = "materials[" + i + "]";
     check(entity(m, materials, path) !== "new", path + " 的 ID 与新建路由冲突。");
-    const date = text(m.date, path + ".date");
-    check(/^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
-      && new Date(date).toISOString().slice(0, 10) === date, path + ".date 日期无效。");
+    if (requireMaterialDate || m.date !== undefined) {
+      const date = text(m.date, path + ".date");
+      check(/^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
+        && new Date(date).toISOString().slice(0, 10) === date, path + ".date 日期无效。");
+    }
     text(m.title, path + ".title");
     text(m.content, path + ".content");
     // Legacy observations can explicitly have no source.
@@ -128,4 +128,10 @@ export function assertCurrent(input: unknown): asserts input is AppData {
       optional(e, path + ".evidence", ["reasoning"]);
     }
   }
+  return { people, materials, analyses };
+}
+
+export function assertV7(input: unknown): asserts input is Library & { schemaVersion: 7 } {
+  check(record(input, "数据").schemaVersion === 7, "需要 v7 数据。");
+  validateLibrary(input, true);
 }
