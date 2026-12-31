@@ -1,3 +1,5 @@
+import { materialSources } from "../core/materialSources";
+import { relationName, renderSourceFacts } from "../components/materialSources";
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
@@ -27,6 +29,7 @@ export function renderMaterialDetail(
   }
 
   const analyses = store.getAnalysesForMaterial(materialId);
+  const { provenance, relations } = materialSources(store.editorVersion().data, materialId);
   const relatedPeople = store.getPersonsForMaterial(materialId);
 
   const state = viewState("reading", () => ({ focused: false }));
@@ -65,10 +68,23 @@ export function renderMaterialDetail(
       count > 0
         ? `\n将从 ${count} 条引用它的研究中移除这份材料。研究本身会保留。`
         : "";
+    const affected = relations.map(row => {
+      const other = store.getMaterial(row.fromMaterialId === materialId ? row.toMaterialId : row.fromMaterialId);
+      return relationName(row.kind) + " · " + (other?.title ?? "");
+    });
+    const sourceImpact = [
+      ...(provenance ? ["将移除这份材料的来源信息。"] : []),
+      ...(affected.length ? ["将解除 " + affected.length + " 条来源关系，关联材料会保留：", ...affected] : []),
+    ].join("\n");
     showModal({
       title: "删除材料",
-      operation: "delete", targets: [["materials", materialId]],
-      message: `将永久删除《${material.title}》。${extra}`,
+      operation: "delete",
+      targets: [
+        ["materials", materialId],
+        ...relations.map(row => ["materials", row.fromMaterialId === materialId ? row.toMaterialId : row.fromMaterialId] as const),
+        ...analyses.map(row => ["analyses", row.id] as const),
+      ],
+      message: `将永久删除《${material.title}》。${extra}` + (sourceImpact ? "\n" + sourceImpact : ""),
       confirmText: "删除",
       danger: true,
       onConfirm: async stillHere => {
@@ -84,8 +100,8 @@ export function renderMaterialDetail(
 
   const index = el("section", { class: "material-meta", "aria-label": "材料信息" });
   const facts = el("dl", { class: "detail-facts" }, [
-    el("dt", {}, ["来源"]), el("dd", {}, [material.source || "未填写"]),
-    el("dt", {}, ["发生日期"]), el("dd", {}, [material.date ? el("time", { datetime: material.date }, [formatCalendarDate(material.date)]) : "未记录"]),
+    el("dt", {}, ["历史来源说明"]), el("dd", {}, [material.source || "未填写"]),
+    el("dt", {}, ["历史发生日期"]), el("dd", {}, [material.date ? el("time", { datetime: material.date }, [formatCalendarDate(material.date)]) : "未记录"]),
   ]);
   const people = el("dd", { class: "detail-chips" });
   for (const person of relatedPeople) {
@@ -101,6 +117,28 @@ export function renderMaterialDetail(
     el("h3", {}, ["原始记录"]),
     el("pre", { class: "material-panel-content" }, [material.content]),
   ]);
+
+  const sources = el("section", { class: "archive-panel source-detail" }, [
+    el("h3", {}, ["来源与形成时间"]), renderSourceFacts(provenance),
+  ]);
+  const groups = [
+    { label: "上游来源", rows: relations.filter(row => row.kind !== "related" && row.fromMaterialId === materialId) },
+    { label: "下游派生材料", rows: relations.filter(row => row.kind !== "related" && row.toMaterialId === materialId) },
+    { label: "其他关联", rows: relations.filter(row => row.kind === "related") },
+  ];
+  for (const group of groups) {
+    if (!group.rows.length) continue;
+    const items = group.rows.flatMap(row => {
+      const other = store.getMaterial(row.fromMaterialId === materialId ? row.toMaterialId : row.fromMaterialId);
+      if (!other) return [];
+      return [el("li", {}, [
+        el("span", {}, [relationName(row.kind) + " · "]),
+        el("a", { class: "detail-link", href: "#/materials/" + encodeURIComponent(other.id) }, [other.title]),
+        ...(row.note ? [el("p", { class: "source-note" }, [row.note])] : []),
+      ])];
+    });
+    sources.append(el("h4", {}, [group.label]), el("ul", { class: "source-links" }, items));
+  }
 
   /* ------- 引用这份材料的研究 ------- */
   const analysisSection = el("section", { class: "material-analyses archive-panel" });
@@ -125,7 +163,7 @@ export function renderMaterialDetail(
     }
   }
   analysisSection.classList.add("reading-aside");
-  content.append(el("div", { class: "detail-stack material-reading" }, [index, panel, analysisSection]));
+  content.append(el("div", { class: "detail-stack material-reading" }, [index, panel, sources, analysisSection]));
   const label = () => state.focused ? "退出专注" : "专注阅读";
   const layout = renderLayout({
     title: material.title,

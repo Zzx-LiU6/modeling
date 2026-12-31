@@ -1,3 +1,4 @@
+import { materialSources } from "./core/materialSources";
 // History stores navigation references only. Suspended forms belong to this document.
 import { el } from "./utils/dom";
 import { openDialog } from "./utils/dialog";
@@ -379,6 +380,7 @@ async function submit(exit?: () => void) {
 function readDependencies(data: EditorVersion["data"], dependencies: DraftDependency[]) {
   return dependencies.flatMap(([table, id]) => id == null ? [] : [{
     table, id, record: data.library[table].find(row => row.id === id) ?? null,
+    ...(table === "materials" ? { sources: materialSources(data, id) } : {}),
   }]);
 }
 

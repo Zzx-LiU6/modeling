@@ -606,3 +606,61 @@ test('Batch 1 validates v8 references, graphs, dates, links, classifications and
     assert.match(validateAppData(data).errors[0] ?? '', error);
   }
 });
+
+test('Batch 2 adds multiple upstream materials and deletes only incident source data and research edges atomically', async () => {
+  const d = envelope();
+  d.library.materials.push({ ...material, id: 'm2' });
+  entries.set(key, JSON.stringify(d));
+  const s = new Store();
+  const sources = {
+    provenance: { origins: ['selfReport', 'thirdPartyAccount'], formedAt: { kind: 'range', end: '2025-03' } },
+    relations: [{ fromMaterialId: '', toMaterialId: 'm', kind: 'translatedFrom' },
+      { fromMaterialId: '', toMaterialId: 'm2', kind: 'excerptedFrom' }],
+  };
+  const added = await s.addMaterial({ title: '材料', content: '正文' }, sources, '');
+  assert.ok(added);
+  assert.equal(added.date, undefined);
+  const related = s.editorVersion().data.materialObservation;
+  assert.equal(related.materialProvenance[0].materialId, added.id);
+  assert.deepEqual(related.materialRelations.map(row => row.fromMaterialId), [added.id, added.id]);
+  assert.ok(await s.addMaterialsToAnalysis('r', [added.id]));
+  const before = entries.get(key);
+  const write = localStorage.setItem;
+  localStorage.setItem = () => { throw Error('quota'); };
+  assert.equal(await s.deleteMaterial(added.id), false);
+  assert.equal(entries.get(key), before);
+  localStorage.setItem = write;
+  assert.equal(await s.deleteMaterial(added.id), true);
+  assert.deepEqual(s.getData().materials.map(row => row.id), ['m', 'm2']);
+  assert.deepEqual(s.getAnalysis('r').materialIds, ['m']);
+  assert.deepEqual(s.editorVersion().data.materialObservation.materialRelations, []);
+  assert.deepEqual(s.editorVersion().data.materialObservation.materialProvenance, []);
+});
+
+test('Batch 2 rejects cross-type cycles, reverse duplicates and unsafe links without writing', async () => {
+  const d = envelope();
+  d.library.materials.push({ ...material, id: 'm2' });
+  entries.set(key, JSON.stringify(d));
+  const s = new Store();
+  const before = entries.get(key);
+  for (const relations of [
+    [{ fromMaterialId: 'm', toMaterialId: 'm2', kind: 'translatedFrom' },
+      { fromMaterialId: 'm2', toMaterialId: 'm', kind: 'summarizedFrom' }],
+    [{ fromMaterialId: 'm', toMaterialId: 'm2', kind: 'related' },
+      { fromMaterialId: 'm2', toMaterialId: 'm', kind: 'related' }],
+  ]) assert.equal(await s.updateMaterial('m', {}, { relations }), false);
+  assert.equal(await s.updateMaterial('m', {}, { provenance: { links: [{ url: 'https://user@example.com/' }] } }), false);
+  assert.equal(entries.get(key), before);
+});
+
+test('Batch 2 blocks destructive source changes connected to an observation and retains all bytes', async () => {
+  const d = graphFixture();
+  const before = JSON.stringify(d);
+  entries.set(key, before);
+  const s = new Store();
+  assert.equal(await s.deleteMaterial('m2'), false);
+  assert.equal(await s.updateMaterial('m', { content: '变化' }), false);
+  assert.equal(await s.updateMaterial('m', {}, { provenance: { formedAt: { kind: 'unknown' } } }), false);
+  assert.equal(await s.updateMaterial('m2', {}, { relations: [] }), false);
+  assert.equal(entries.get(key), before);
+});

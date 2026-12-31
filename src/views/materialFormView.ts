@@ -1,7 +1,9 @@
+import { materialSources } from "../core/materialSources";
+import { sourceEditor } from "../components/materialSources";
 import { store } from "../store";
 import { beginEditorPersonAddition, bindEditor } from "../navigation";
 import { el, clear } from "../utils/dom";
-import { formatCalendarDate, todayISO } from "../utils/date";
+import { formatCalendarDate } from "../utils/date";
 import { byName } from "../utils/librarySort";
 import { renderLayout } from "../components/layout";
 import { showPersonQuickCreate } from "../components/modal";
@@ -27,13 +29,13 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
   const readTitle = readText(title, editing?.title, "");
   const content = el("textarea", { id: "mat-content", rows: "14", "aria-required": "true" });
   const readContent = readText(content, editing?.content, "");
-  const source = el("input", { id: "mat-source", maxlength: "80", "aria-required": String(editing?.source !== ""),
+  const source = el("input", { id: "mat-source", maxlength: "80",
     list: "material-source-history" });
   const readSource = readText(source, editing?.source, "");
   const sources = el("datalist", { id: "material-source-history" }, store.getAllSources().map(s => el("option", { value: s })));
-  const dateRequired = !editing || Boolean(editing.date);
+  const dateRequired = Boolean(editing?.date);
   const date = el("input", { id: "mat-date", type: "date", "aria-required": String(dateRequired), "aria-describedby": "mat-date-help" });
-  date.value = editing ? editing.date ?? "" : todayISO();
+  date.value = editing?.date ?? "";
   const dateHelp = el("p", { id: "mat-date-help", class: "hint" });
   const updateDateHelp = () => {
     dateHelp.textContent = date.value ? formatCalendarDate(date.value) : "请选择年、月、日。";
@@ -44,7 +46,10 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
   const tags = tagEditor(editing?.tags ?? []);
   const errors = feedback("material-error");
   const metadata = editorSection("归档信息",
-    labeled(dateRequired ? "发生日期（必填）" : "发生日期", date), dateHelp, labeled(editing?.source === "" ? "来源" : "来源（必填）", source), sources, tags.node);
+    labeled(dateRequired ? "发生日期（必填）" : "发生日期", date), dateHelp, labeled("历史来源说明", source), sources, tags.node);
+  const owner = editing?.id ?? "";
+  const initialSources = materialSources(store.editorVersion().data, owner);
+  const sourceFields = sourceEditor(owner, initialSources, store.getMaterials());
   const form = el("form", { class: "form archive-editor material-editor" }, [
     el("div", { class: "editor-columns" }, [
       el("div", { class: "editor-stack" }, [
@@ -53,7 +58,7 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
       ]),
       metadata,
     ]),
-    errors.node, editorActions(editing ? "保存" : "保存材料", backTo),
+    sourceFields.node, errors.node, editorActions(editing ? "保存" : "保存材料", backTo),
   ]);
   form.addEventListener("input", errors.reset);
 
@@ -68,24 +73,24 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
       tags: tags.values(), personIds: [...people.selected],
     };
   };
-  bindEditor(form, values, async () => {
+  bindEditor(form, () => ({ ...values(), sources: sourceFields.read() }), async () => {
     errors.reset();
     const input = values();
     if (!input.title.trim()) { errors.show("请填写标题。", title); return; }
     if (!input.content.trim()) { errors.show("请填写原始材料。", content); return; }
     if (dateRequired && !input.date) { errors.show("请填写发生日期。", date); return; }
-    if (!input.source.trim() && input.source !== editing?.source && editing?.source !== "") {
-      errors.show("请填写来源。", source); return;
-    }
     if (editing) {
-      if (await store.updateMaterial(editing.id, changedFields(editing, input))) return backTo;
+      if (await store.updateMaterial(editing.id, changedFields(editing, input), sourceFields.read())) return backTo;
     } else {
-      const material = await store.addMaterial(input);
+      const material = await store.addMaterial(input, sourceFields.read(), owner);
       if (material) return `/materials/${encodeURIComponent(material.id)}`;
     }
   }, () => [["materials", editing?.id],
     ...[...new Set([...(editing?.personIds ?? []), ...people.selected])].map(id => ["people", id] as const),
-  ], [people.node]);
+    ...new Set([...initialSources.relations, ...(sourceFields.read().relations ?? [])]
+      .flatMap(row => [row.fromMaterialId, row.toMaterialId]).filter(id => id && id !== owner)
+      .map(id => ["materials", id] as const)),
+  ], [people.node, sourceFields.node]);
   container.append(renderLayout({ title: editing ? "编辑材料" : "新建材料", content: form, showBack: true, backTo }));
 }
 

@@ -69,6 +69,17 @@ function timestamp(input: unknown, path: string) {
     && Number.isFinite(date.getTime()) && date.toISOString() === canonical, path + " 需要有效的 UTC 时间戳。");
 }
 
+export function assertSourceURL(input: unknown, field = "来源链接") {
+  const url = text(input, field);
+  check(/^https?:\/\//i.test(url) && url === url.trim() && !/[\x00-\x1f\x7f\\]/.test(url), field + " 需要绝对 HTTP(S) 地址。");
+  const authority = url.slice(url.indexOf("://") + 3).split(/[/?#]/, 1)[0];
+  check(authority && !authority.includes("@"), field + " 需要主机且不能包含凭证。");
+  let parsed: URL;
+  try { parsed = new URL(url); }
+  catch { throw new Error(field + " 无效。"); }
+  check(parsed.hostname && !parsed.username && !parsed.password, field + " 无效。");
+}
+
 function validateProvenance(input: unknown, materials: Set<string>) {
   const ids = new Set<string>();
   for (const [i, row] of rows(input, "materialProvenance").entries()) {
@@ -90,14 +101,7 @@ function validateProvenance(input: unknown, materials: Set<string>) {
     if (row.links === undefined) continue;
     for (const [j, link] of rows(row.links, path + ".links").entries()) {
       const field = `${path}.links[${j}]`;
-      const url = text(link.url, field + ".url");
-      check(/^https?:\/\//i.test(url) && url === url.trim() && !/[\x00-\x1f\x7f\\]/.test(url), field + ".url 需要绝对 HTTP(S) 地址。");
-      const authority = url.slice(url.indexOf("://") + 3).split(/[/?#]/, 1)[0];
-      check(authority && !authority.includes("@"), field + ".url 需要主机且不能包含凭证。");
-      let parsed: URL;
-      try { parsed = new URL(url); }
-      catch { throw new Error(field + ".url 无效。"); }
-      check(parsed.hostname && !parsed.username && !parsed.password, field + ".url 无效。");
+      assertSourceURL(link.url, field + ".url");
       optional(link, field, ["label"]);
     }
   }

@@ -1,3 +1,4 @@
+import { applyMaterialSources, type SourceChanges } from "./core/materialSources";
 import type {
   AppData,
   Library,
@@ -31,7 +32,7 @@ export type UpdatePersonInput = Partial<NewPersonInput>;
 
 export interface NewMaterialInput {
   date?: string;
-  source: string;
+  source?: string;
   title: string;
   content: string;
   tags?: string[];
@@ -55,7 +56,7 @@ export type UpdateAnalysisInput = Partial<Omit<NewAnalysisInput, "subjectPersonI
 }>;
 
 function byMaterialDate(a: Material, b: Material): number {
-  return (b.date || b.createdAt).localeCompare(a.date || a.createdAt);
+  return (b.date ?? "").localeCompare(a.date ?? "");
 }
 
 export class Store {
@@ -339,14 +340,14 @@ export class Store {
     });
   }
 
-  async addMaterial(input: NewMaterialInput): Promise<Material | undefined> {
+  async addMaterial(input: NewMaterialInput, sources: SourceChanges = {}, relationOwner?: string): Promise<Material | undefined> {
     const candidate = this.draft();
     const data = candidate.library;
     const now = new Date().toISOString();
     const material: Material = {
       id: generateId("material"),
       date: input.date,
-      source: input.source.trim(),
+      source: input.source?.trim() ?? "",
       title: input.title.trim(),
       content: input.content,
       tags: input.tags ?? [],
@@ -356,6 +357,12 @@ export class Store {
       updatedAt: now,
     };
     data.materials.push(material);
+    const relations = sources.relations?.map(row => ({
+      ...row,
+      fromMaterialId: row.fromMaterialId === relationOwner ? material.id : row.fromMaterialId,
+      toMaterialId: row.toMaterialId === relationOwner ? material.id : row.toMaterialId,
+    }));
+    if (!this.saveMaterialSources(candidate, material.id, { ...sources, relations })) return;
 
     for (const pid of material.personIds) {
       const person = data.people.find((p) => p.id === pid);
@@ -365,11 +372,19 @@ export class Store {
     return await this.persist(candidate, "edit", true, { table: "materials", id: material.id }) ? material : undefined;
   }
 
-  async updateMaterial(id: string, input: UpdateMaterialInput): Promise<boolean> {
+  async updateMaterial(id: string, input: UpdateMaterialInput, sources: SourceChanges = {}): Promise<boolean> {
     const candidate = this.draft();
     const data = candidate.library;
     const material = data.materials.find((m) => m.id === id);
     if (!material) return false;
+    if (!Object.keys(input).length && sources.provenance === undefined && sources.relations === undefined) {
+      if (this.editorStorageMatches()) return true;
+      this.setError("写入冲突。资料已变更，请重新加载并核对。");
+      return false;
+    }
+    if ((input.content !== undefined || input.date !== undefined || input.source !== undefined)
+        && this.blocksObservationChange(candidate, [id])) return false;
+    if (!this.saveMaterialSources(candidate, id, sources)) return false;
     const now = new Date().toISOString();
 
     if (input.date !== undefined) material.date = input.date;
@@ -388,9 +403,47 @@ export class Store {
     return this.persist(candidate);
   }
 
+  private blocksObservationChange(candidate: AppData, materialIds: string[]) {
+    const ids = new Set(materialIds);
+    if (!candidate.materialObservation.observationMaterials.some(row => ids.has(row.materialId))) return false;
+    this.setError("相关材料已作为观察依据。当前批次尚不支持观察缺口与复核，请保留依据及其来源，待 Batch 3 处理。");
+    return true;
+  }
+
+  private saveMaterialSources(candidate: AppData, id: string, sources: SourceChanges) {
+    if (sources.relations?.some(row => row.fromMaterialId !== id && row.toMaterialId !== id)) {
+      this.setError("来源关系必须关联正在编辑的材料。");
+      return false;
+    }
+    const affected = new Set<string>();
+    if (sources.provenance !== undefined) affected.add(id);
+    if (sources.relations !== undefined) {
+      const current = candidate.materialObservation.materialRelations.filter(row => row.fromMaterialId === id || row.toMaterialId === id);
+      const oldKeys = new Set(current.map(row => JSON.stringify(row)));
+      const newKeys = new Set(sources.relations.map(row => JSON.stringify(row)));
+      for (const row of current) if (!newKeys.has(JSON.stringify(row))) {
+        affected.add(row.fromMaterialId);
+        affected.add(row.toMaterialId);
+      }
+      for (const row of sources.relations) if (!oldKeys.has(JSON.stringify(row))) {
+        affected.add(row.fromMaterialId);
+        affected.add(row.toMaterialId);
+      }
+    }
+    if (affected.size && this.blocksObservationChange(candidate, [...affected])) return false;
+    applyMaterialSources(candidate, id, sources);
+    return true;
+  }
+
   async deleteMaterial(id: string): Promise<boolean> {
     const candidate = this.draft();
     const data = candidate.library;
+    if (!data.materials.some(row => row.id === id)) return false;
+    const layer = candidate.materialObservation;
+    const touching = layer.materialRelations.filter(row => row.fromMaterialId === id || row.toMaterialId === id);
+    if (this.blocksObservationChange(candidate, [id, ...touching.flatMap(row => [row.fromMaterialId, row.toMaterialId])])) return false;
+    layer.materialProvenance = layer.materialProvenance.filter(row => row.materialId !== id);
+    layer.materialRelations = layer.materialRelations.filter(row => row.fromMaterialId !== id && row.toMaterialId !== id);
     data.materials = data.materials.filter((m) => m.id !== id);
     const now = new Date().toISOString();
     for (const a of data.analyses) {

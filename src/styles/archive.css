@@ -502,3 +502,15 @@ dialog .data-messages { position: static; max-height: none; overflow: visible; m
 .archive-shell > .layout:has(.workspace-home) {
   padding-bottom: 24px;
 }
+
+.source-editor { margin-block: 1rem; }
+.source-editor summary { cursor: pointer; font-weight: 600; }
+.source-editor > div, .source-editor > details, .source-editor > fieldset { margin-block-start: 1rem; }
+.source-group, .source-choices { min-inline-size: 0; margin: .75rem 0; padding: .65rem; }
+.source-list { display: grid; gap: .75rem; }
+.source-row { min-width: 0; padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; }
+.source-row select, .source-editor input:not([type="checkbox"]), .source-editor textarea { width: 100%; min-width: 0; }
+.source-choices label { display: inline-flex; gap: .4rem; align-items: center; margin-inline-end: .85rem; min-height: 36px; }
+.source-links { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.source-facts dd, .source-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.source-detail h4 { margin-block: 1rem .5rem; }

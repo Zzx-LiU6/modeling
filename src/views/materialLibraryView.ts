@@ -1,3 +1,4 @@
+import { formatFormation } from "../components/materialSources";
 import type { Material } from "../types/model";
 import { store } from "../store";
 import { navigate } from "../router";
@@ -10,6 +11,7 @@ import { byName, recordSorts } from "../utils/librarySort";
 export function renderMaterialLibrary(container: HTMLElement): void {
   clear(container);
   const data = store.getData();
+  const sourcesById = new Map(store.editorVersion().data.materialObservation.materialProvenance.map(row => [row.materialId, row]));
   const people = new Map(data.people.map(person => [person.id, person.name]));
   const tagCounts = new Map<string, number>();
   const references = new Map<string, number>();
@@ -30,8 +32,8 @@ export function renderMaterialLibrary(container: HTMLElement): void {
     renderLibrary<Material>({
       items: data.materials, searchLabel: "搜索标题、正文、来源、人物或标签",
       sort: [
-        { label: "发生日期 · 最新优先", compare: (a, b) => compareMaterialDate(b, a) },
-        { label: "发生日期 · 最早优先", compare: (a, b) => compareMaterialDate(a, b) },
+        { label: "发生日期 · 最新优先", compare: (a, b) => compareMaterialDate(a, b, -1) },
+        { label: "发生日期 · 最早优先", compare: (a, b) => compareMaterialDate(a, b, 1) },
         ...recordSorts<Material>(),
       ],
       filters: [
@@ -45,14 +47,14 @@ export function renderMaterialLibrary(container: HTMLElement): void {
       search: m => [m.title, m.content, m.source, ...m.personIds.map(id => people.get(id)), ...m.tags],
       matches: (m, selected) => selected.all("people", m.personIds) && selected.all("tags", m.tags)
         && selected.any("source", m.source) && selected.any("reference", references.has(m.id) ? "yes" : "no"),
-      card: (m, date) => renderMaterialRow(m, people, references.get(m.id) ?? 0, date),
+      card: (m, date) => renderMaterialRow(m, people, references.get(m.id) ?? 0, date, sourcesById.get(m.id)?.formedAt),
       listClass: "material-list", unit: "份材料", empty: "还没有任何材料。点「＋ 新建材料」开始。",
     }),
   ]);
   container.append(renderLayout({ title: "材料库", contextualBack: true, backTo: "/", content }));
 }
 
-function renderMaterialRow(material: Material, people: Map<string, string>, count: number, date: string): HTMLElement {
+function renderMaterialRow(material: Material, people: Map<string, string>, count: number, date: string, formedAt?: Parameters<typeof formatFormation>[0]): HTMLElement {
   const li = el("li", { class: "material-card" });
   const btn = el("button", { class: "material-card-inner", type: "button" });
 
@@ -68,6 +70,7 @@ function renderMaterialRow(material: Material, people: Map<string, string>, coun
 
   const meta = el("div", { class: "material-card-meta" });
   meta.appendChild(el("span", {}, [material.date ? "发生 · " + formatCalendarDate(material.date) : "日期未记录"]));
+  if (formedAt) meta.appendChild(el("span", {}, ["形成 · " + formatFormation(formedAt)]));
   if (date) meta.appendChild(el("span", {}, [date]));
   if (material.source) meta.appendChild(el("span", {}, [material.source]));
   btn.appendChild(meta);
@@ -103,6 +106,7 @@ function renderMaterialRow(material: Material, people: Map<string, string>, coun
   li.appendChild(btn);
   return li;
 }
-function compareMaterialDate(a: Material, b: Material): number {
-  return (a.date ?? "").localeCompare(b.date ?? "");
+function compareMaterialDate(a: Material, b: Material, direction: number): number {
+  if (!a.date || !b.date) return Number(!a.date) - Number(!b.date);
+  return direction * a.date.localeCompare(b.date);
 }
