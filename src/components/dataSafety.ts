@@ -1,3 +1,4 @@
+import { equalJSON } from "../core/equalJSON";
 import { BACKUP_PREFIX, backupKeys, canWrite } from "../core/storage";
 import { downloadJSON } from "../core/importExport";
 import { store } from "../store";
@@ -20,20 +21,6 @@ export function counts(data: AppData): string {
 
 // These values come from the committed library and validated JSON. Object key
 // order is irrelevant, array order matters, and undefined object fields are omitted.
-function equalJSON(before: unknown, after: unknown): boolean {
-  if (before === after) return true;
-  if (!before || !after || typeof before !== "object" || typeof after !== "object") return false;
-  if (Array.isArray(before) || Array.isArray(after)) {
-    return Array.isArray(before) && Array.isArray(after) && before.length === after.length
-      && before.every((value, i) => equalJSON(value, after[i]));
-  }
-  const first = before as Record<string, unknown>;
-  const second = after as Record<string, unknown>;
-  const keys = Object.keys(first).filter(key => first[key] !== undefined);
-  return keys.length === Object.keys(second).filter(key => second[key] !== undefined).length
-    && keys.every(key => Object.prototype.hasOwnProperty.call(second, key) && equalJSON(first[key], second[key]));
-}
-
 function differences<T>(before: readonly T[], after: readonly T[], key: (row: T) => string, label: string) {
   const old = new Map(before.map(row => [key(row), row]));
   let added = 0, changed = 0;

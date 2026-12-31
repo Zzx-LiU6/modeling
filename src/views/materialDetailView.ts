@@ -63,12 +63,14 @@ export function renderMaterialDetail(
     ["删除材料"]
   );
   delBtn.addEventListener("click", () => {
+    const preview = store.previewObservationChange({ kind: "deleteMaterial", id: materialId });
+    if (!preview) return;
     const count = analyses.length;
     const extra =
       count > 0
         ? `\n将从 ${count} 条引用它的研究中移除这份材料。研究本身会保留。`
         : "";
-    const affected = relations.map(row => {
+    const affected = preview.sourceRelations.map(row => {
       const other = store.getMaterial(row.fromMaterialId === materialId ? row.toMaterialId : row.fromMaterialId);
       return relationName(row.kind) + " · " + (other?.title ?? "");
     });
@@ -76,19 +78,32 @@ export function renderMaterialDetail(
       ...(provenance ? ["将移除这份材料的来源信息。"] : []),
       ...(affected.length ? ["将解除 " + affected.length + " 条来源关系，关联材料会保留：", ...affected] : []),
     ].join("\n");
+    const integrityLabels = { complete: "依据齐全", partial: "依据不完整", missing: "依据缺失" };
+    const observationImpact = preview.observations.map(row => {
+      const kind = row.formation === "primary" ? "基础观察" : "综合观察";
+      const result = row.after ? integrityLabels[row.after.integrity] + (row.after.needsReview ? "、待复核" : "") : "";
+      return kind + "《" + row.title + "》" + (result ? " · " + result : "");
+    });
+    const studyImpact = preview.researchIds
+      .map(id => "《" + (store.getAnalysis(id)?.title || "未命名研究") + "》");
+    const graphImpact = observationImpact.length ? [
+      "受影响的观察会保留：", ...observationImpact,
+      ...(studyImpact.length ? ["受影响的研究会保留：" + studyImpact.join("、")] : []),
+    ].join("\n") : "";
     showModal({
       title: "删除材料",
       operation: "delete",
       targets: [
         ["materials", materialId],
         ...relations.map(row => ["materials", row.fromMaterialId === materialId ? row.toMaterialId : row.fromMaterialId] as const),
-        ...analyses.map(row => ["analyses", row.id] as const),
+        ...preview.researchIds.map(id => ["analyses", id] as const),
+        ...preview.observations.map(row => ["observations", row.id] as const),
       ],
-      message: `将永久删除《${material.title}》。${extra}` + (sourceImpact ? "\n" + sourceImpact : ""),
+      message: `将永久删除《${material.title}》。${extra}` + (sourceImpact ? "\n" + sourceImpact : "") + (graphImpact ? "\n" + graphImpact : ""),
       confirmText: "删除",
       danger: true,
       onConfirm: async stillHere => {
-        if (!await store.deleteMaterial(materialId)) return;
+        if (!await store.confirmObservationChange(preview)) return;
         if (!stillHere()) { store.setSuccess(`已保存。已删除材料《${material.title}》。`); return; }
         navigate("/materials");
       },

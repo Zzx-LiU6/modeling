@@ -571,11 +571,15 @@ test('Batch 1 populated v8 graph survives validation, import, persisted backup a
   const target = new Store();
   assert.equal(await target.replaceAll(validateAppData(JSON.parse(exported)).data, target.editorVersion().data), true);
   assert.deepEqual(JSON.parse(entries.get(key)), data);
-  // A legacy delete must not leave new dangling edges while graph mutations are pending.
+  // The unconfirmed entry still rejects changes to observation basis.
   assert.equal(await target.deleteMaterial('m'), false);
-  assert.equal(await target.deletePerson('p'), false);
-  assert.equal(await target.deleteAnalysis('r'), false);
   assert.equal(entries.get(key), exported);
+  assert.equal(await target.deletePerson('p'), true);
+  assert.deepEqual(target.observations().personIds('o'), []);
+  assert.equal(await target.deleteAnalysis('r'), true);
+  assert.deepEqual(target.observations().researchReferences('d'), []);
+  assert.ok(target.observations().get('d'));
+  assert.deepEqual(validateAppData(JSON.parse(entries.get(key))).errors, []);
 });
 
 test('Batch 1 validates v8 references, graphs, dates, links, classifications and explicit basis gaps', () => {
@@ -653,14 +657,336 @@ test('Batch 2 rejects cross-type cycles, reverse duplicates and unsafe links wit
   assert.equal(entries.get(key), before);
 });
 
-test('Batch 2 blocks destructive source changes connected to an observation and retains all bytes', async () => {
+test('Batch 2 material source edits now mark the affected basis without replacing observation content', async () => {
   const d = graphFixture();
-  const before = JSON.stringify(d);
-  entries.set(key, before);
+  d.materialObservation.observationMaterials[0].needsReview = undefined;
+  entries.set(key, JSON.stringify(d));
   const s = new Store();
-  assert.equal(await s.deleteMaterial('m2'), false);
-  assert.equal(await s.updateMaterial('m', { content: '变化' }), false);
-  assert.equal(await s.updateMaterial('m', {}, { provenance: { formedAt: { kind: 'unknown' } } }), false);
-  assert.equal(await s.updateMaterial('m2', {}, { relations: [] }), false);
+  assert.equal(await s.deleteMaterial('m2'), false); // A linked source requires an impact preview.
+  assert.equal(await s.updateMaterial('m', { content: '变化' }), true);
+  assert.equal(await s.updateMaterial('m', {}, { provenance: { formedAt: { kind: 'unknown' } } }), true);
+  assert.equal(await s.updateMaterial('m2', {}, { relations: [] }), true);
+  assert.deepEqual(s.observations().get('o'), d.materialObservation.observations[0]);
+  assert.deepEqual(s.observations().directMaterials('o'), [{
+    observationId: 'o', materialId: 'm', locator: '第三段', needsReview: true,
+  }]);
+  assert.deepEqual(s.getAnalysis('r').evidence, evidence);
+});
+
+const basisMaterial = (id, locator) => ({ kind: 'material', id, locator });
+const basisObservation = (id, note) => ({ kind: 'observation', id, note });
+
+async function observation(s, title, formation, bases, fields = {}) {
+  const row = await s.addObservation({ title, formation, bases, ...fields }, s.editorVersion());
+  assert.ok(row, title);
+  return row.id;
+}
+
+function twoMaterials() {
+  const data = envelope();
+  data.library.people.push({ ...person, id: 'p2', name: '乙' });
+  data.library.materials.push({ ...material, id: 'm2' });
+  return data;
+}
+
+async function diamond(s, bases = [basisMaterial('m')]) {
+  const a = await observation(s, 'A', 'primary', bases);
+  const b = await observation(s, 'B', 'derived', [basisObservation(a)]);
+  const c = await observation(s, 'C', 'derived', [basisObservation(a)]);
+  const d = await observation(s, 'D', 'derived', [basisObservation(b), basisObservation(c)]);
+  return { a, b, c, d };
+}
+
+test('Batch 3 creates both formations, keeps independent classifications, people, and manual locators', async () => {
+  const original = JSON.stringify(twoMaterials());
+  entries.set(key, original);
+  const s = new Store();
+  for (const [formation, bases] of [
+    ['primary', []], ['derived', []], ['derived', [basisMaterial('m')]],
+    ['primary', [basisObservation('phantom')]], ['primary', [basisMaterial('absent')]],
+    ['derived', [basisObservation('absent')]],
+  ]) assert.equal(await s.addObservation({ title: '错误', formation, bases }, s.editorVersion()), undefined);
+  assert.equal(entries.get(key), original);
+  const a = await observation(s, '同期观察', 'primary', [basisMaterial('m', '第 1 页'), basisMaterial('m2', '00:33')], {
+    contentType: 'pattern', personIds: ['p', 'p2'], contextAndLimitations: '口述',
+  });
+  const b = await observation(s, '综合观察', 'derived', [basisObservation(a, '参照A')], { contentType: 'pattern' });
+  const graph = s.observations();
+  assert.equal(graph.get(a).description, undefined);
+  assert.equal(graph.get(b).contentType, graph.get(a).contentType);
+  assert.deepEqual(graph.personIds(a), ['p', 'p2']);
+  assert.deepEqual(graph.personIds(b), []);
+  assert.deepEqual(graph.directMaterials(a).map(edge => edge.locator), ['第 1 页', '00:33']);
+  assert.deepEqual(graph.directMaterials(b), []);
+  assert.equal(graph.directBases(b)[0].note, '参照A');
+  assert.equal(s.observations(), graph);
+});
+
+test('Batch 3 traces diamond paths, preserves separate primary identities and rejects invalid graph edges', async () => {
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const { a, b, c, d } = await diamond(s);
+  const trace = s.observations().trace(d);
+  assert.deepEqual([...trace.primaryObservationIds], [a]);
+  assert.deepEqual([...trace.materialIds], ['m']);
+  assert.equal(trace.derivations.length, 4);
+  assert.deepEqual(s.observations().downstream(a).observationIds, new Set([b, c, d]));
+  const second = await observation(s, '再观察', 'primary', [basisMaterial('m', '不同位置')]);
+  assert.ok(await s.addObservationBasis(d, basisObservation(second), s.editorVersion()));
+  assert.deepEqual(s.observations().trace(d).primaryObservationIds, new Set([a, second]));
+  assert.deepEqual(s.observations().trace(d).materialIds, new Set(['m']));
+  const before = entries.get(key);
+  for (const [id, basis] of [[b, basisObservation(d)], [d, basisObservation(d)], [d, basisObservation(b)],
+      [b, basisMaterial('m')], [a, basisMaterial('phantom')]]) {
+    assert.equal(await s.addObservationBasis(id, basis, s.editorVersion()), false);
+  }
   assert.equal(entries.get(key), before);
+  for (const [from, to] of [[a, b], [b, c], [c, a]]) {
+    assert.ok(await s.editObservationHint(from, to, 'related', 'add', s.editorVersion()));
+  }
+  assert.ok(await s.editObservationHint(a, b, 'possiblyDuplicate', 'add', s.editorVersion()));
+  assert.equal(await s.editObservationHint(b, a, 'possiblyDuplicate', 'add', s.editorVersion()), false);
+  assert.equal(await s.editObservationHint(a, a, 'related', 'add', s.editorVersion()), false);
+  assert.ok(await s.editObservationHint(b, a, 'possiblyDuplicate', 'edit', s.editorVersion(), '人工标注'));
+  assert.equal(s.observations().possibleDuplicates(a)[0].note, '人工标注');
+  assert.equal(s.observations().relations(a).length, 3);
+  assert.ok(await s.editObservationHint(b, a, 'possiblyDuplicate', 'remove', s.editorVersion()));
+  assert.deepEqual(s.observations().possibleDuplicates(a), []);
+});
+
+test('Batch 3 previews material deletion, records only direct loss and restores gaps and flags from backup', async () => {
+  const data = twoMaterials();
+  data.materialObservation.materialRelations.push({ fromMaterialId: 'm', toMaterialId: 'm2', kind: 'translatedFrom' });
+  data.materialObservation.materialProvenance.push({ materialId: 'm', notes: '来源备注' });
+  entries.set(key, JSON.stringify(data));
+  const s = new Store();
+  const { a, b, c, d } = await diamond(s, [basisMaterial('m'), basisMaterial('m2')]);
+  assert.ok(await s.setResearchObservations('r', [d], s.editorVersion()));
+  const before = entries.get(key);
+  const first = s.previewObservationChange({ kind: 'deleteMaterial', id: 'm' });
+  assert.equal(entries.get(key), before);
+  assert.equal(first.sourceRelations.length, 1);
+  assert.deepEqual(first.researchIds, ['r']);
+  assert.deepEqual(first.observations.filter(row => row.direct).map(row => row.id), [a]);
+  assert.equal(first.observations.find(row => row.id === d).after.integrity, 'partial');
+  assert.ok(await s.confirmObservationChange(first));
+  assert.deepEqual(s.getAnalysis('r').materialIds, []);
+  assert.deepEqual(s.getAnalysis('r').evidence, evidence);
+  assert.equal(s.observations().get(a).basisGaps[0].cause, 'targetDeleted');
+  assert.equal(s.observations().get(d).basisGaps, undefined);
+  assert.equal(s.observations().directMaterials(a)[0].needsReview, true);
+  assert.equal(s.observations().summary(d).integrity, 'partial');
+  assert.equal(s.observations().summary(d).needsReview, true);
+  assert.deepEqual(s.editorVersion().data.materialObservation.materialProvenance, []);
+  assert.deepEqual(s.editorVersion().data.materialObservation.materialRelations, []);
+
+  const last = s.previewObservationChange({ kind: 'deleteMaterial', id: 'm2' });
+  assert.ok(await s.confirmObservationChange(last));
+  for (const id of [a, b, c, d]) assert.equal(s.observations().summary(id).integrity, 'missing');
+  assert.equal(s.observations().get(a).basisGaps.length, 2);
+  assert.deepEqual(s.observations().observationsForResearch('r'), [d]);
+  assert.equal(s.previewObservationChange({ kind: 'closeGap', id: a, gapId: s.observations().get(a).basisGaps[0].gapId }), undefined);
+
+  const snapshot = s.readPersistedSnapshot().snapshot.raw;
+  entries.clear();
+  const restored = new Store();
+  assert.ok(await restored.replaceAll(validateAppData(JSON.parse(snapshot)).data, restored.editorVersion().data));
+  assert.equal(restored.committedRaw(), snapshot);
+  assert.equal(restored.observations().summary(d).needsReview, true);
+  assert.equal(restored.observations().summary(d).integrity, 'missing');
+});
+
+test('Batch 3 explicitly unlinks a branch, retains diamond gaps, and supports repair and confirmed scope reduction', async () => {
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const { a, b, c, d } = await diamond(s);
+  const authorization = s.previewObservationChange({ kind: 'unlinkBasis', id: d, basis: basisObservation(b) });
+  assert.ok(await s.confirmObservationChange(authorization));
+  const gap = s.observations().get(d).basisGaps[0];
+  assert.equal(gap.cause, 'unlinked');
+  assert.deepEqual([...s.observations().trace(d).primaryObservationIds], [a]);
+  assert.equal(s.observations().summary(d).integrity, 'partial');
+  const before = entries.get(key);
+  assert.equal(await s.addObservationBasis(d, basisObservation(c), s.editorVersion(), gap.gapId), false);
+  assert.equal(entries.get(key), before);
+  assert.ok(await s.addObservationBasis(d, basisObservation(b), s.editorVersion(), gap.gapId));
+  assert.equal(s.observations().summary(d).integrity, 'complete');
+
+  assert.ok(await s.confirmObservationChange(s.previewObservationChange({
+    kind: 'unlinkBasis', id: d, basis: basisObservation(c),
+  })));
+  assert.ok(await s.confirmObservationChange(s.previewObservationChange({
+    kind: 'closeGap', id: d, gapId: s.observations().get(d).basisGaps[0].gapId,
+  })));
+  assert.equal(s.observations().summary(d).integrity, 'complete');
+  assert.ok(await s.confirmObservationChange(s.previewObservationChange({
+    kind: 'unlinkBasis', id: d, basis: basisObservation(b),
+  })));
+  assert.equal(s.observations().get(d).formation, 'derived');
+  assert.equal(s.observations().summary(d).integrity, 'missing');
+});
+
+test('Batch 3 observation deletion demands per-reference authorization and cleans only its own links', async () => {
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const { a, b, c, d } = await diamond(s);
+  assert.ok(await s.updateObservation(b, { personIds: ['p'] }, s.editorVersion()));
+  assert.ok(await s.setResearchObservations('r', [b, d], s.editorVersion()));
+  assert.ok(await s.editObservationHint(a, b, 'related', 'add', s.editorVersion()));
+  const change = { kind: 'deleteObservation', id: b };
+  const failed = s.previewObservationChange(change);
+  const original = entries.get(key);
+  assert.equal(await s.confirmObservationChange(failed, [{ kind: 'observation', id: d }]), false);
+  assert.equal(entries.get(key), original);
+  const plan = s.previewObservationChange(change);
+  assert.deepEqual(plan.requiredUnlinks, [{ kind: 'observation', id: d }, { kind: 'research', id: 'r' }]);
+  assert.ok(await s.confirmObservationChange(plan, plan.requiredUnlinks));
+  const graph = s.observations();
+  assert.equal(graph.get(b), undefined);
+  assert.equal(graph.get(d).basisGaps[0].cause, 'targetDeleted');
+  assert.equal(graph.summary(d).integrity, 'partial');
+  assert.deepEqual(graph.personIds(b), []);
+  assert.deepEqual(graph.relations(a), []);
+  assert.deepEqual(graph.directBases(d).map(edge => edge.toObservationId), [c]);
+  assert.deepEqual(graph.trace(d).primaryObservationIds, new Set([a]));
+  assert.deepEqual(graph.observationsForResearch('r'), [d]);
+  assert.equal(s.getData().materials.length, 2);
+  assert.ok(s.getAnalysis('r'));
+});
+
+test('Batch 3 review propagation is independent and acknowledging one edge leaves the other flag intact', async () => {
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const { a, b, c, d } = await diamond(s, [basisMaterial('m', '位置甲'), basisMaterial('m2', '位置乙')]);
+  assert.ok(await s.setResearchObservations('r', [d], s.editorVersion()));
+  assert.ok(await s.updateMaterial('m', { title: '仅修改显示标题' }));
+  assert.deepEqual(s.observations().summary(d), { integrity: 'complete', needsReview: false });
+  assert.ok(await s.updateMaterial('m', { content: '原文发生变化' }));
+  assert.ok(await s.updateMaterial('m2', {}, { provenance: { notes: '追加入手语境' } }));
+  assert.equal(s.observations().directMaterials(a)[0].locator, '位置甲');
+  assert.deepEqual(s.observations().researchReview('r'), [d]);
+  assert.ok(await s.acknowledgeObservationBasis(a, basisMaterial('m', '核实后的位置甲'), s.editorVersion()));
+  assert.deepEqual(s.observations().directMaterials(a).map(edge => [edge.locator, Boolean(edge.needsReview)]),
+    [['核实后的位置甲', false], ['位置乙', true]]);
+  assert.ok(await s.updateObservation(b, { contextAndLimitations: '改写情境', personIds: ['p'] }, s.editorVersion()));
+  assert.deepEqual(s.observations().directBases(d).map(edge => Boolean(edge.needsReview)), [true, false]);
+  assert.ok(await s.acknowledgeObservationBasis(d, basisObservation(b), s.editorVersion()));
+  assert.equal(s.observations().directBases(d)[0].needsReview, undefined);
+  assert.equal(s.observations().directBases(c)[0].needsReview, true);
+  assert.deepEqual(s.observations().summary(d), { integrity: 'complete', needsReview: true });
+  assert.deepEqual(s.getAnalysis('r').evidence, evidence);
+});
+
+test('Batch 3 converts both directions explicitly, retains IDs and original evidence, and cleans people and research joins', async () => {
+  const { computeFunctionModel } = await server.ssrLoadModule('/src/core/calculations.ts');
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const a = await observation(s, '观察A', 'primary', [basisMaterial('m')], { description: '原观察', personIds: ['p2'] });
+  const b = await observation(s, '观察B', 'primary', [basisMaterial('m2')]);
+  const c = await observation(s, '观察C', 'derived', [basisObservation(a)]);
+  assert.ok(await s.setResearchObservations('r', [a, c], s.editorVersion()));
+  const scores = computeFunctionModel('Ne', s.getData().analyses);
+  assert.equal(s.previewObservationChange({ kind: 'convert', id: a, formation: 'derived', bases: [] }), undefined);
+  assert.equal(s.previewObservationChange({ kind: 'convert', id: a, formation: 'derived', bases: [basisObservation(c)] }), undefined);
+  const forward = s.previewObservationChange({ kind: 'convert', id: a, formation: 'derived', bases: [basisObservation(b)] });
+  assert.equal(forward.previousMaterials[0].materialId, 'm');
+  assert.ok(await s.confirmObservationChange(forward));
+  assert.equal(s.observations().directMaterials(a).length, 0);
+  assert.deepEqual(s.observations().personIds(a), ['p2']);
+  assert.ok(s.observations().directBases(c)[0].needsReview);
+  assert.deepEqual(s.observations().researchReferences(a), ['r']);
+  const back = s.previewObservationChange({ kind: 'convert', id: a, formation: 'primary', bases: [basisMaterial('m', '新定位')] });
+  assert.equal(back.previousDerivations[0].toObservationId, b);
+  assert.ok(await s.confirmObservationChange(back));
+  assert.equal(s.observations().get(a).description, '原观察');
+  assert.equal(s.observations().directMaterials(a)[0].locator, '新定位');
+  assert.deepEqual(computeFunctionModel('Ne', s.getData().analyses), scores);
+  assert.ok(await s.deletePerson('p2'));
+  assert.deepEqual(s.observations().personIds(a), []);
+  assert.ok(await s.deleteAnalysis('r'));
+  assert.deepEqual(s.observations().researchReferences(a), []);
+  assert.ok(s.observations().get(c));
+});
+
+test('Batch 3 isolated drafts, same-ID replacement, expired confirmation, cross-tab races and write failure', async () => {
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const { a, d } = await diamond(s);
+  const version = s.editorVersion();
+  const preview = s.previewObservationChange({ kind: 'deleteMaterial', id: 'm' });
+  const other = new Store();
+  assert.ok(await other.updateObservation(a, { description: '另一标签修改' }, other.editorVersion()));
+  const external = entries.get(key);
+  assert.equal(await s.confirmObservationChange(preview), false);
+  assert.equal(await s.updateObservation(a, { description: '过期草稿' }, version), false);
+  assert.equal(entries.get(key), external);
+
+  const fresh = new Store();
+  const oldVersion = fresh.editorVersion();
+  const candidate = JSON.parse(external);
+  candidate.materialObservation.observations.find(row => row.id === a).title = '同 ID 替换后的记录';
+  const obsolete = fresh.previewObservationChange({ kind: 'unlinkBasis', id: a, basis: basisMaterial('m') });
+  assert.ok(await fresh.replaceAll(candidate, oldVersion.data));
+  const before = entries.get(key);
+  assert.equal(await fresh.confirmObservationChange(obsolete), false);
+  assert.equal(await fresh.updateObservation(a, { description: '不得覆盖' }, oldVersion), false);
+  assert.equal(entries.get(key), before);
+  const plan = fresh.previewObservationChange({ kind: 'unlinkBasis', id: a, basis: basisMaterial('m') });
+  const write = localStorage.setItem;
+  localStorage.setItem = () => { throw Error('quota'); };
+  assert.equal(await fresh.confirmObservationChange(plan), false);
+  assert.equal(entries.get(key), before);
+  assert.equal(fresh.observations().summary(d).integrity, 'complete');
+
+  const read = localStorage.getItem;
+  const uncertain = fresh.previewObservationChange({ kind: 'unlinkBasis', id: a, basis: basisMaterial('m') });
+  let marker;
+  fresh.onMessage = (kind, message, data, pending) => { marker = pending; };
+  localStorage.setItem = (key, value) => {
+    write(key, value);
+    localStorage.getItem = requested => { localStorage.getItem = read; throw Error('readback'); };
+  };
+  assert.equal(await fresh.confirmObservationChange(uncertain), false);
+  assert.equal(marker, true);
+  assert.equal(fresh.committedRaw(), before);
+  assert.equal(fresh.observations().summary(d).integrity, 'complete');
+  assert.equal(new Store().observations().summary(d).integrity, 'missing');
+});
+
+test('Batch 3 effective research basis permits observation-only evidence and rejects missing-only new basis', async () => {
+  const data = twoMaterials();
+  data.library.analyses[0].materialIds = []; // Historical research.
+  entries.set(key, JSON.stringify(data));
+  const s = new Store();
+  const { a, d } = await diamond(s);
+  const lost = await observation(s, '等待补齐', 'primary', [basisMaterial('m2')]);
+  assert.ok(await s.confirmObservationChange(s.previewObservationChange({ kind: 'unlinkBasis', id: lost, basis: basisMaterial('m2') })));
+  assert.equal(s.hasResearchBasis([], [lost]), false);
+  assert.equal(s.hasResearchBasis([], [d]), true);
+  assert.equal(s.hasResearchBasis(['m'], [lost]), true);
+  assert.equal(await s.setResearchObservations('r', [lost], s.editorVersion()), false);
+  assert.ok(await s.updateAnalysis('r', { title: '历史研究可继续编辑' }));
+  assert.ok(await s.setResearchObservations('r', [d, lost], s.editorVersion()));
+  assert.equal(s.getAnalysis('r').materialIds.length, 0);
+  assert.deepEqual(s.observations().observationsForResearch('r'), [d, lost]);
+  assert.deepEqual(s.getAnalysis('r').evidence, evidence);
+  assert.ok(s.observations().get(a));
+});
+
+test('Batch 3 source link display label alone preserves review status, while a changed URL flags review', async () => {
+  const d = twoMaterials();
+  d.materialObservation.materialProvenance.push({ materialId: 'm', links: [{ url: 'https://example.test/1', label: '旧标签' }] });
+  d.materialObservation.materialRelations.push({ fromMaterialId: 'm', toMaterialId: 'm2', kind: 'related' });
+  entries.set(key, JSON.stringify(d));
+  const s = new Store();
+  const id = await observation(s, '材料复核', 'primary', [basisMaterial('m')]);
+  assert.ok(await s.updateMaterial('m', {}, {
+    provenance: { links: [{ url: 'https://example.test/1', label: '显示改名' }] },
+    relations: [{ fromMaterialId: 'm2', toMaterialId: 'm', kind: 'related' }],
+  }));
+  assert.equal(s.observations().summary(id).needsReview, false);
+  assert.ok(await s.updateMaterial('m', {}, {
+    provenance: { links: [{ url: 'https://example.test/2', label: '显示改名' }] },
+  }));
+  assert.equal(s.observations().summary(id).needsReview, true);
 });

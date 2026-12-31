@@ -1,3 +1,4 @@
+import { observationGraph } from "./core/observationGraph";
 import { materialSources } from "./core/materialSources";
 // History stores navigation references only. Suspended forms belong to this document.
 import { el } from "./utils/dom";
@@ -5,7 +6,7 @@ import { openDialog } from "./utils/dialog";
 import { downloadJSON } from "./core/importExport";
 import { store, type EditorVersion } from "./store";
 
-export type DraftDependency = readonly [table: "people" | "materials" | "analyses", id: string | null | undefined];
+export type DraftDependency = readonly [table: "people" | "materials" | "analyses" | "observations", id: string | null | undefined];
 
 interface Editor {
   id: string;
@@ -377,11 +378,39 @@ async function submit(exit?: () => void) {
   } finally { busy = false; }
 }
 
+export function dependencyRecord(data: EditorVersion["data"], table: DraftDependency[0], id: DraftDependency[1]) {
+  if (table === "observations") return id == null ? undefined : observationGraph(data).get(id);
+  return data.library[table].find(row => row.id === id);
+}
+
 function readDependencies(data: EditorVersion["data"], dependencies: DraftDependency[]) {
   return dependencies.flatMap(([table, id]) => id == null ? [] : [{
-    table, id, record: data.library[table].find(row => row.id === id) ?? null,
+    table, id, record: dependencyRecord(data, table, id) ?? null,
     ...(table === "materials" ? { sources: materialSources(data, id) } : {}),
+    ...(table === "analyses" && data.materialObservation.researchObservations.length
+      ? { observationIds: observationGraph(data).observationsForResearch(id) } : {}),
+    ...(table === "observations" ? observationReferences(data, id) : {}),
   }]);
+}
+
+function observationReferences(data: EditorVersion["data"], id: string) {
+  const graph = observationGraph(data);
+  const trace = graph.trace(id);
+  const materials = new Map(data.library.materials.filter(row => trace.materialIds.has(row.id)).map(row => [row.id, row]));
+  const provenance = data.materialObservation.materialProvenance.filter(row => trace.materialIds.has(row.materialId));
+  const sources = data.materialObservation.materialRelations.filter(row =>
+    trace.materialIds.has(row.fromMaterialId) || trace.materialIds.has(row.toMaterialId));
+  return {
+    personIds: graph.personIds(id),
+    basisObservations: [...new Set(trace.derivations.map(edge => edge.toObservationId))].map(basisId => graph.get(basisId)),
+    derivations: trace.derivations,
+    materialEdges: trace.materialEdges,
+    materials: [...trace.materialIds].map(materialId => materials.get(materialId)),
+    provenance,
+    sources,
+    relations: graph.relations(id),
+    researchIds: graph.researchReferences(id),
+  };
 }
 
 function exportDraft(active: Editor, references = readDependencies(active.baseline.data, active.dependencies())) {

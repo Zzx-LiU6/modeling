@@ -1,4 +1,14 @@
-import { applyMaterialSources, type SourceChanges } from "./core/materialSources";
+import { equalJSON } from "./core/equalJSON";
+import { hasResearchBasis, observationGraph, ObservationGraph, type MaterialBasisEdge, type ObservationEdge, type ObservationSummary } from "./core/observationGraph";
+import {
+  addObservationBasis, applyObservationChange, createObservation, editBasis, editHint, editObservation,
+  markMaterialsForReview, materialDeletionEffects, removeObservationPerson,
+  type Basis, type HintKind, type ObservationChange, type ObservationInput, type ObservationUpdate,
+} from "./core/observationMutations";
+import { assertCurrent } from "./core/v8";
+import { check } from "./core/validation";
+import type { BasisGap, MaterialRelation, Observation } from "./types/materialObservation";
+import { applyMaterialSources, materialRelationContext, sameMaterialProvenance, type SourceChanges } from "./core/materialSources";
 import type {
   AppData,
   Library,
@@ -18,6 +28,20 @@ import { generateId } from "./utils/id";
 type Listener = () => void;
 export type EditorVersion = Readonly<{ data: AppData; generation: number }>;
 type Addition = { table: "people" | "materials"; id: string };
+
+export type UnlinkAuthorization = Readonly<{ kind: "observation" | "research"; id: string }>;
+export interface ObservationChangePreview {
+  readonly observations: readonly Readonly<{
+    id: string; title: string; formation: Observation["formation"]; direct: boolean;
+    before: ObservationSummary; after?: ObservationSummary;
+  }>[];
+  readonly researchIds: readonly string[];
+  readonly requiredUnlinks: readonly UnlinkAuthorization[];
+  readonly previousMaterials: readonly Readonly<MaterialBasisEdge>[];
+  readonly previousDerivations: readonly Readonly<ObservationEdge>[];
+  readonly previousGaps: readonly Readonly<BasisGap>[];
+  readonly sourceRelations: readonly Readonly<MaterialRelation>[];
+}
 
 export interface NewPersonInput {
   name: string;
@@ -66,6 +90,9 @@ export class Store {
   private addition?: Addition & { before: AppData; after: AppData };
   private busy = false;
   private listeners = new Set<Listener>();
+  private observationPreviews = new WeakMap<ObservationChangePreview, {
+    version: EditorVersion; candidate: AppData; authorizations: UnlinkAuthorization[];
+  }>();
   onMessage?: (kind: "error" | "notice" | "success", message: string, draft?: AppData, verificationPending?: true) => void;
   onBusy?: (busy: boolean) => void;
 
@@ -263,6 +290,7 @@ export class Store {
     const data = candidate.library;
     data.people = data.people.filter((p) => p.id !== id);
     const now = new Date().toISOString();
+    removeObservationPerson(candidate.materialObservation, id, now);
 
     for (const m of data.materials) {
       if (m.personIds.includes(id)) {
@@ -382,8 +410,9 @@ export class Store {
       this.setError("写入冲突。资料已变更，请重新加载并核对。");
       return false;
     }
-    if ((input.content !== undefined || input.date !== undefined || input.source !== undefined)
-        && this.blocksObservationChange(candidate, [id])) return false;
+    const meaningChanged = (["content", "date", "source"] as const)
+      .some(field => input[field] !== undefined && input[field] !== material[field]);
+    if (meaningChanged) markMaterialsForReview(candidate.materialObservation, new Set([id]));
     if (!this.saveMaterialSources(candidate, id, sources)) return false;
     const now = new Date().toISOString();
 
@@ -403,56 +432,209 @@ export class Store {
     return this.persist(candidate);
   }
 
-  private blocksObservationChange(candidate: AppData, materialIds: string[]) {
-    const ids = new Set(materialIds);
-    if (!candidate.materialObservation.observationMaterials.some(row => ids.has(row.materialId))) return false;
-    this.setError("相关材料已作为观察依据。当前批次尚不支持观察缺口与复核，请保留依据及其来源，待 Batch 3 处理。");
-    return true;
-  }
-
   private saveMaterialSources(candidate: AppData, id: string, sources: SourceChanges) {
     if (sources.relations?.some(row => row.fromMaterialId !== id && row.toMaterialId !== id)) {
       this.setError("来源关系必须关联正在编辑的材料。");
       return false;
     }
     const affected = new Set<string>();
-    if (sources.provenance !== undefined) affected.add(id);
+    if (sources.provenance !== undefined) {
+      const existing = candidate.materialObservation.materialProvenance.find(row => row.materialId === id);
+      const { materialId: _materialId, ...before } = existing ?? { materialId: id };
+      const next = { ...sources.provenance, materialId: id };
+      const { materialId: _nextId, ...after } = next;
+      if (!sameMaterialProvenance(before, after)) affected.add(id);
+    }
     if (sources.relations !== undefined) {
       const current = candidate.materialObservation.materialRelations.filter(row => row.fromMaterialId === id || row.toMaterialId === id);
-      const oldKeys = new Set(current.map(row => JSON.stringify(row)));
-      const newKeys = new Set(sources.relations.map(row => JSON.stringify(row)));
-      for (const row of current) if (!newKeys.has(JSON.stringify(row))) {
+      const key = (row: MaterialRelation) => JSON.stringify([row.kind, row.fromMaterialId, row.toMaterialId]);
+      const previous = current.map(materialRelationContext);
+      const next = sources.relations.map(materialRelationContext);
+      const oldRows = new Map(previous.map(row => [key(row), row]));
+      const newRows = new Map(next.map(row => [key(row), row]));
+      for (const row of previous) if (!equalJSON(row, newRows.get(key(row)))) {
         affected.add(row.fromMaterialId);
         affected.add(row.toMaterialId);
       }
-      for (const row of sources.relations) if (!oldKeys.has(JSON.stringify(row))) {
+      for (const row of next) if (!equalJSON(row, oldRows.get(key(row)))) {
         affected.add(row.fromMaterialId);
         affected.add(row.toMaterialId);
       }
     }
-    if (affected.size && this.blocksObservationChange(candidate, [...affected])) return false;
+    if (affected.size) markMaterialsForReview(candidate.materialObservation, affected);
     applyMaterialSources(candidate, id, sources);
     return true;
   }
 
   async deleteMaterial(id: string): Promise<boolean> {
-    const candidate = this.draft();
-    const data = candidate.library;
-    if (!data.materials.some(row => row.id === id)) return false;
-    const layer = candidate.materialObservation;
-    const touching = layer.materialRelations.filter(row => row.fromMaterialId === id || row.toMaterialId === id);
-    if (this.blocksObservationChange(candidate, [id, ...touching.flatMap(row => [row.fromMaterialId, row.toMaterialId])])) return false;
-    layer.materialProvenance = layer.materialProvenance.filter(row => row.materialId !== id);
-    layer.materialRelations = layer.materialRelations.filter(row => row.fromMaterialId !== id && row.toMaterialId !== id);
-    data.materials = data.materials.filter((m) => m.id !== id);
-    const now = new Date().toISOString();
-    for (const a of data.analyses) {
-      if (a.materialIds.includes(id)) {
-        a.materialIds = a.materialIds.filter((mid) => mid !== id);
-        a.updatedAt = now;
-      }
+    // Existing callers without a preview may delete only when the observation graph is unaffected.
+    if (!this.getMaterial(id)) return false;
+    const graph = this.observations();
+    const { neighbors } = materialDeletionEffects(this.data, id);
+    if (graph.usesOfMaterial(id).length || [...neighbors].some(neighbor => graph.usesOfMaterial(neighbor).length)) {
+      this.setError("此材料涉及观察依据，请先预览影响并确认删除。");
+      return false;
     }
+    const candidate = this.draft();
+    applyObservationChange(candidate, { kind: "deleteMaterial", id }, new Date().toISOString());
     return this.persist(candidate);
+  }
+
+  /* ---------------- Observations ---------------- */
+
+  observations() { return observationGraph(this.data); }
+
+  hasResearchBasis(materialIds: readonly string[], observationIds: readonly string[]): boolean {
+    return hasResearchBasis(this.data, materialIds, observationIds);
+  }
+
+  private checkedVersion(version: EditorVersion) {
+    if (this.editorVersionMatches(version) && this.editorStorageMatches()) return true;
+    this.setError("写入冲突。资料已变更，请重新加载并核对依赖。");
+    return false;
+  }
+
+  private async editObservationData<T>(version: EditorVersion, apply: (data: AppData) => T): Promise<T | undefined> {
+    if (!this.checkedVersion(version)) return;
+    const candidate = this.draft();
+    let result: T;
+    try { result = apply(candidate); }
+    catch (error) {
+      this.setError((error as Error).message);
+      return;
+    }
+    return await this.persist(candidate) ? result : undefined;
+  }
+
+  addObservation(input: ObservationInput, version: EditorVersion) {
+    return this.editObservationData(version, data => createObservation(data.materialObservation, input, new Date().toISOString()));
+  }
+
+  async updateObservation(id: string, patch: ObservationUpdate, version: EditorVersion): Promise<boolean> {
+    return Boolean(await this.editObservationData(version, data => {
+      editObservation(data.materialObservation, id, patch, new Date().toISOString());
+      return true;
+    }));
+  }
+
+  async addObservationBasis(id: string, basis: Basis, version: EditorVersion, gapId?: string): Promise<boolean> {
+    return Boolean(await this.editObservationData(version, data => {
+      addObservationBasis(data, id, basis, gapId, new Date().toISOString());
+      return true;
+    }));
+  }
+
+  async updateObservationBasis(id: string, basis: Basis, version: EditorVersion): Promise<boolean> {
+    return Boolean(await this.editObservationData(version, data => {
+      editBasis(data.materialObservation, id, basis, new Date().toISOString(), false);
+      return true;
+    }));
+  }
+
+  async acknowledgeObservationBasis(id: string, basis: Basis, version: EditorVersion): Promise<boolean> {
+    return Boolean(await this.editObservationData(version, data => {
+      editBasis(data.materialObservation, id, basis, new Date().toISOString(), true);
+      return true;
+    }));
+  }
+
+  async editObservationHint(
+    id: string, otherId: string, kind: HintKind, action: "add" | "edit" | "remove",
+    version: EditorVersion, note?: string,
+  ): Promise<boolean> {
+    return Boolean(await this.editObservationData(version, data => {
+      editHint(data.materialObservation, id, otherId, kind, note, action);
+      return true;
+    }));
+  }
+
+  async setResearchObservations(analysisId: string, observationIds: readonly string[], version: EditorVersion): Promise<boolean> {
+    return Boolean(await this.editObservationData(version, data => {
+      const analysis = data.library.analyses.find(row => row.id === analysisId);
+      check(analysis, "研究已不存在。");
+      check(this.hasResearchBasis(analysis.materialIds, observationIds)
+        || equalJSON(this.observations().observationsForResearch(analysisId), observationIds),
+      "研究至少需要一份有效直接材料，或一条可追溯至现存材料的观察。");
+      const layer = data.materialObservation;
+      const former = new Map(layer.researchObservations.filter(row => row.analysisId === analysisId)
+        .map(row => [row.observationId, row]));
+      layer.researchObservations = layer.researchObservations.filter(row => row.analysisId !== analysisId);
+      for (const observationId of observationIds) {
+        layer.researchObservations.push(former.get(observationId) ?? { analysisId, observationId });
+      }
+      return true;
+    }));
+  }
+
+  previewObservationChange(change: ObservationChange): ObservationChangePreview | undefined {
+    const version = this.editorVersion();
+    if (!this.checkedVersion(version)) return;
+    const candidate = this.draft();
+    try {
+      applyObservationChange(candidate, change, new Date().toISOString());
+      assertCurrent(candidate);
+    } catch (error) {
+      this.setError((error as Error).message);
+      return;
+    }
+    const graph = this.observations();
+    const id = change.id;
+    const material = change.kind === "deleteMaterial" ? materialDeletionEffects(this.data, id) : undefined;
+    const directlyAffected = new Set(material
+      ? graph.usesOfMaterial(id).map(edge => edge.observationId)
+      : [id]);
+    for (const neighbor of material?.neighbors ?? []) {
+      for (const edge of graph.usesOfMaterial(neighbor)) directlyAffected.add(edge.observationId);
+    }
+    if (change.kind === "deleteObservation") {
+      for (const edge of graph.directDependents(id)) directlyAffected.add(edge.fromObservationId);
+    }
+    const affected = graph.affectedBy(directlyAffected);
+    if (material) {
+      for (const research of this.getAnalysesForMaterial(id)) affected.researchIds.add(research.id);
+    }
+    const authorizations: UnlinkAuthorization[] = change.kind === "deleteObservation"
+      ? [
+        ...graph.directDependents(id).map(edge => ({ kind: "observation" as const, id: edge.fromObservationId })),
+        ...graph.researchReferences(id).map(researchId => ({ kind: "research" as const, id: researchId })),
+      ] : [];
+    const after = affected.observationIds.size ? new ObservationGraph(candidate) : undefined;
+    const preview: ObservationChangePreview = {
+      observations: [...affected.observationIds].map(observationId => ({
+        id: observationId,
+        title: graph.get(observationId)!.title,
+        formation: graph.formation(observationId)!,
+        direct: directlyAffected.has(observationId),
+        before: graph.summary(observationId)!,
+        after: after?.summary(observationId),
+      })),
+      researchIds: [...affected.researchIds],
+      requiredUnlinks: structuredClone(authorizations),
+      previousMaterials: material ? [] : structuredClone(graph.directMaterials(id)),
+      previousDerivations: material ? [] : structuredClone(graph.directBases(id)),
+      previousGaps: material ? [] : structuredClone(graph.get(id)?.basisGaps ?? []),
+      sourceRelations: structuredClone(material?.sources ?? []),
+    };
+    this.observationPreviews.set(preview, { version, candidate, authorizations });
+    return preview;
+  }
+
+  async confirmObservationChange(
+    preview: ObservationChangePreview, authorized: readonly UnlinkAuthorization[] = [],
+  ): Promise<boolean> {
+    const prepared = this.observationPreviews.get(preview);
+    if (!prepared) {
+      this.setError("该确认已失效，请重新预览影响。");
+      return false;
+    }
+    this.observationPreviews.delete(preview);
+    if (!this.checkedVersion(prepared.version)) return false;
+    const keys = (items: readonly UnlinkAuthorization[]) => items.map(item => JSON.stringify([item.kind, item.id])).sort();
+    if (!equalJSON(keys(authorized), keys(prepared.authorizations))) {
+      this.setError("请逐项明确授权解除预览中的入向依赖及研究引用，再确认删除。");
+      return false;
+    }
+    return this.persist(prepared.candidate);
   }
 
   /* ---------------- Analyses ---------------- */
@@ -596,6 +778,8 @@ export class Store {
     const candidate = this.draft();
     const data = candidate.library;
     data.analyses = data.analyses.filter((a) => a.id !== id);
+    candidate.materialObservation.researchObservations = candidate.materialObservation.researchObservations
+      .filter(edge => edge.analysisId !== id);
     return this.persist(candidate);
   }
 }
