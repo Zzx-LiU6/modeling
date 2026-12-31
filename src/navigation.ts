@@ -130,9 +130,15 @@ export function viewState<T>(key: string, initial: () => T): T {
   return values.get(key) as T;
 }
 
+const materialLibraryVisits = new Map<string, { state: Entry["state"]; scroll: number; expanded: boolean[] }>();
+const isMaterialLibrary = (path: string) => path === "/materials" || path === "/observations";
+
 function remember() {
   current.scroll = window.scrollY;
   current.expanded = Array.from(root.querySelectorAll("details"), node => node.open);
+  if (isMaterialLibrary(current.path)) materialLibraryVisits.set(current.path, {
+    state: current.state, scroll: current.scroll, expanded: current.expanded,
+  });
 }
 
 function rememberEntry(page: Entry) {
@@ -212,6 +218,10 @@ function open(path: string, replace = false, primary = false, draft?: Draft, sou
   if (draft) {
     draft.owner = page.id;
     page.draftId = draft.editor.id;
+  }
+  if (isMaterialLibrary(path)) {
+    const saved = materialLibraryVisits.get(path);
+    if (saved) Object.assign(page, { ...saved, state: structuredClone(saved.state) });
   }
   page.sourceResearch = sourceResearch;
   write(page, replace);
@@ -304,6 +314,7 @@ function recoveryPath(path: string, fallback: string) {
   catch { return fallback; }
   if (kind === "person" && !store.getPerson(decoded)) return "/people";
   if (kind === "materials" && id !== "new" && !store.getMaterial(decoded)) return "/materials";
+  if (kind === "observations" && id !== "new" && !store.observations().get(decoded)) return "/observations";
   if (kind === "analysis" && !store.getAnalysis(decoded)) return "/research";
   return path || fallback;
 }
@@ -465,6 +476,14 @@ export function beginEditorPersonAddition() {
   };
 }
 
+export function activeEditorVersion() { return editor?.baseline; }
+
+export function browseFromEditor(path: string) {
+  if (!editor || busy || pending || !checkEditor(editor)) return;
+  suspend(editor);
+  open(path);
+}
+
 export function bindEditor(
   form: HTMLFormElement, values: () => unknown, save: Editor["save"],
   dependencies: Editor["dependencies"], fixedChoices: HTMLElement[] = [],
@@ -576,6 +595,7 @@ function draftLabel(draft: Draft) {
   const input = draft.editor.values() as { title?: string; name?: string; content?: string; interpretation?: string };
   const path = draft.path;
   const type = path === "/new" || /^\/person\/[^/]+\/edit/.test(path) ? "人物"
+    : path.startsWith("/observations/") ? "观察"
     : path.includes("/add-materials") ? "添加材料"
     : /^\/materials\/(new|[^/]+\/edit)/.test(path) ? "材料" : "研究";
   const label = (input.name || input.title || input.content || input.interpretation || "").trim().replace(/\s+/g, " ") || "未命名";

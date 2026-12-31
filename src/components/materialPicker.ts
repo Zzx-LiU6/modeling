@@ -11,9 +11,10 @@ interface PickerOptions {
   separateSelection?: boolean;
   preferRelated?: boolean;
   onSelection?(count: number): void;
+  single?: boolean;
 }
 
-export function materialPicker({ selected, subject, excluded, onSelection, separateSelection, preferRelated }: PickerOptions) {
+export function materialPicker({ selected, subject, excluded, onSelection, separateSelection, preferRelated, single }: PickerOptions) {
   let page = 1;
   const search = el("input", { id: "picker-search", type: "search", class: "search-input",
     placeholder: "标题、正文、来源或标签" });
@@ -73,9 +74,10 @@ export function materialPicker({ selected, subject, excluded, onSelection, separ
       const input = el("input", { type: "checkbox", value: m.id, "aria-label": m.title });
       input.checked = selected.has(m.id);
       input.onchange = () => {
+        if (input.checked && single) selected.clear();
         if (input.checked) selected.add(m.id);
         else selected.delete(m.id);
-        if (scope.value === "selected") { refresh(); search.focus(); }
+        if (scope.value === "selected" || single) { refresh(); search.focus(); }
         else renderSelection();
       };
       const meta = [formatCalendarDate(m.date), m.source, ...m.tags.map(tag => "#" + tag)].filter(Boolean);

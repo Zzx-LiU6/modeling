@@ -106,8 +106,8 @@ function repeating<T>(label: string, initial: T[], build: (row?: T) => { node: H
     read: () => rows.map(row => row.read()) };
 }
 
-function timeEditor(initial?: ObservationTime) {
-  const mode = select("材料形成时间", ["calendar", "approximate", "range", "unknown"] as const,
+export function timeEditor(initial?: ObservationTime, label = "材料形成时间") {
+  const mode = select(label, ["calendar", "approximate", "range", "unknown"] as const,
     ["日历日期", "约略时间", "时间范围", "明确未知"], initial?.kind, "未填写");
   const calendar = textField("日历日期", initial?.kind === "calendar" ? initial.value : undefined, false, "年 / 年月 / 完整日期");
   const approximate = textField("约略描述", initial?.kind === "approximate" ? initial.label : undefined, false, "例如：约在春季");
@@ -136,6 +136,45 @@ function timeEditor(initial?: ObservationTime) {
   return { read, node: el("div", {}, [mode.node, calendar.node, approximate.node, start.node, end.node]) };
 }
 
+function relatedMaterialPicker(materials: readonly Material[], initial?: string) {
+  const endpoint = select("关联材料", [], [], undefined, "选择材料");
+  const input = el("input", { id: `source-search-${++sequence}`, type: "search", placeholder: "标题、正文或来源" });
+  const previous = button("上一页材料", () => { page--; draw(); });
+  const next = button("下一页材料", () => { page++; draw(); });
+  const status = el("span", { "aria-live": "polite" });
+  const context = el("details", {}, [el("summary", {}, ["查看已选材料正文"]), el("pre", { class: "material-panel-content" })]);
+  const lookup = new Map(materials.map(row => [row.id, row]));
+  const index = materials.map(row => ({
+    row, search: [row.title, row.content, row.source, ...row.tags].join(" ").toLowerCase(),
+  }));
+  let chosen = initial || "";
+  let page = 0;
+  function draw() {
+    const q = input.value.trim().toLowerCase();
+    const results = index.filter(record => record.search.includes(q));
+    const pages = Math.max(1, Math.ceil(results.length / 30));
+    page = Math.min(page, pages - 1);
+    const entries = results.slice(page * 30, (page + 1) * 30).map(record => record.row);
+    const selected = lookup.get(chosen);
+    if (selected && !entries.some(row => row.id === chosen)) entries.unshift(selected);
+    endpoint.control.replaceChildren(option("", "选择材料"), ...entries.map(row => option(row.id, row.title)));
+    endpoint.control.value = chosen;
+    context.hidden = !selected;
+    context.querySelector("pre")!.textContent = selected?.content ?? "";
+    previous.hidden = next.hidden = pages === 1;
+    previous.disabled = page === 0;
+    next.disabled = page + 1 === pages;
+    status.textContent = `第 ${page + 1}/${pages} 页 · ${results.length} 份`;
+  }
+  input.oninput = () => { page = 0; draw(); };
+  endpoint.control.onchange = () => { chosen = endpoint.control.value; draw(); };
+  draw();
+  return { read: () => chosen, node: el("div", {}, [
+    labeled("搜索关联材料", input), endpoint.node,
+    el("div", { class: "picker-pages" }, [previous, status, next]), context,
+  ]) };
+}
+
 export function sourceEditor(owner: string, initial: { provenance?: MaterialProvenance; relations: MaterialRelation[] }, materials: Material[]) {
   const p = initial.provenance;
   const access = select("公开性", VISIBILITIES, visibility, p?.visibility, "未填写");
@@ -158,8 +197,7 @@ export function sourceEditor(owner: string, initial: { provenance?: MaterialProv
   const candidates = materials.filter(row => row.id !== owner);
   const relations = repeating("来源关系", initial.relations, (row: MaterialRelation | undefined) => {
     const incoming = row !== undefined && row.toMaterialId === owner;
-    const other = select("关联材料", candidates.map(m => m.id), candidates.map(m => m.title),
-      row ? incoming ? row.fromMaterialId : row.toMaterialId : undefined, "选择材料");
+    const other = relatedMaterialPicker(candidates, row ? incoming ? row.fromMaterialId : row.toMaterialId : undefined);
     const kind = select("关系类型", MATERIAL_RELATIONS, relationNames, row?.kind);
     const direction = select("关联方向", ["upstream", "downstream"] as const,
       ["关联材料是上游来源", "关联材料是下游派生材料"], incoming ? "downstream" : "upstream");

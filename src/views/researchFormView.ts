@@ -1,3 +1,5 @@
+import { observationPicker } from "../components/observationPicker";
+import { equalJSON } from "../core/equalJSON";
 import { store } from "../store";
 import { bindEditor, newMaterialForResearch } from "../navigation";
 import { el, clear } from "../utils/dom";
@@ -95,6 +97,21 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     sources.prepend(el("p", { class: "editor-note" }, ["此研究目前没有关联材料，仍可维护原有笔记。"]));
   }
 
+  const originalObservations = editing ? store.observations().observationsForResearch(editing.id) : [];
+  const observationIds = new Set<string>(originalObservations);
+  const observationSummary = el("summary", {}, [`选择观察 · 已选 ${observationIds.size} 条`]);
+  const observationDetails = el("details", { class: "research-picker-details" }, [observationSummary]);
+  function mountObservations() {
+    if (observationDetails.childElementCount !== 1) return;
+    const picker = observationPicker({ selected: observationIds, onChange: () => {
+      observationSummary.textContent = `选择观察 · 已选 ${observationIds.size} 条`;
+    } });
+    observationDetails.append(picker.node);
+  }
+  observationDetails.ontoggle = () => { if (observationDetails.open) mountObservations(); };
+  const observationSection = editorSection("引用观察",
+    el("p", { class: "hint" }, ["依据缺失的观察可作为补充参考。请同时选择有效材料或有可追溯材料的观察。"]),
+    observationDetails);
   const title = el("input", { id: "research-title", maxlength: "200" });
   const readTitle = readText(title, editing?.title);
   const excerpt = el("textarea", { id: "research-excerpt", rows: "3", maxlength: "1000", placeholder: "引用片段（可选）" });
@@ -113,7 +130,7 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     evidence.add, theory);
   form.append(
     el("div", { class: "editor-stack" }, [
-      subject, sources,
+      subject, sources, observationSection,
       editorSection("研究笔记", labeled("研究标题", title), labeled("原文摘录", excerpt),
         el("p", { class: "hint" }, ["本条摘录为手动记录，尚不支持定位至具体原文片段。"]),
         labeled("观察、思考及疑问", interpretation)),
@@ -126,7 +143,7 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
   );
 
   const values = () => ({
-    subjectPersonId: subjectId(), materialIds: [...selected],
+    subjectPersonId: subjectId(), materialIds: [...selected], observationIds: [...observationIds],
     title: readTitle(),
     excerpt: readExcerpt(),
     interpretation: readInterpretation(),
@@ -136,9 +153,18 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     errors.reset();
     const id = subjectId();
     if (!editing && !id) { errors.show("请选择有效的研究对象。", subjectSelect); return; }
-    if (!selected.size && (!editing || editing.materialIds.length > 0)) {
-      pickDetails.open = true;
-      errors.show("请至少选择一份相关材料。", picker.node.querySelector("input") ?? undefined);
+    const changedBasis = !editing || !equalJSON(editing.materialIds, [...selected])
+      || !equalJSON(originalObservations, [...observationIds]);
+    if (changedBasis && !store.hasResearchBasis([...selected], [...observationIds])) {
+      if (observationIds.size) {
+        observationDetails.open = true;
+        mountObservations();
+        errors.show("仅选择依据缺失的观察不能保存。请至少选择一份有效材料，或一条可追溯至现存材料的观察。",
+          observationDetails.querySelector("input") ?? undefined);
+      } else {
+        pickDetails.open = true;
+        errors.show("请至少选择一份相关材料，或一条可追溯至现存材料的观察。", picker.node.querySelector("input") ?? undefined);
+      }
       return;
     }
     const emptyTrait = traits.rows.findIndex(t => !t.name.trim());
@@ -150,7 +176,7 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     try {
       checkEvidenceMultiplicity(input.evidence, editing?.evidence);
       if (editing) {
-        if (await store.updateAnalysis(editing.id, changedFields(editing, input))) return backTo;
+        if (await store.updateAnalysis(editing.id, changedFields({ ...editing, observationIds: [...originalObservations] }, input))) return backTo;
       } else if (id) {
         const created = await store.addAnalysis({ ...input, subjectPersonId: id });
         if (created) return `/analysis/${encodeURIComponent(created.id)}`;
@@ -160,7 +186,8 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
     }
   }, () => [["analyses", editing?.id], ["people", subjectId()], ["materials", material?.id],
     ...[...new Set([...(editing?.materialIds ?? []), ...selected])].map(id => ["materials", id] as const),
-  ], [subjectSelect, picker.node, picker.selection, create]);
+    ...new Set([...originalObservations, ...observationIds].map(id => ["observations", id] as const)),
+  ], [subjectSelect, picker.node, picker.selection, create, observationDetails]);
 
   container.append(renderLayout({
     title: editing ? "编辑研究" : "新建研究", content: form, showBack: true, backTo,

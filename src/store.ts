@@ -1,7 +1,7 @@
 import { equalJSON } from "./core/equalJSON";
 import { hasResearchBasis, observationGraph, ObservationGraph, type MaterialBasisEdge, type ObservationEdge, type ObservationSummary } from "./core/observationGraph";
 import {
-  addObservationBasis, applyObservationChange, createObservation, editBasis, editHint, editObservation,
+  addObservationBasis, applyObservationChange, createObservation, editBasis, editHint, editObservation, findBasis,
   markMaterialsForReview, materialDeletionEffects, removeObservationPerson,
   type Basis, type HintKind, type ObservationChange, type ObservationInput, type ObservationUpdate,
 } from "./core/observationMutations";
@@ -69,6 +69,7 @@ export interface NewAnalysisInput {
   subjectPersonId: string;
   title?: string;
   materialIds: string[];
+  observationIds?: readonly string[];
   excerpt?: string;
   interpretation?: string;
   traits: Trait[];
@@ -510,9 +511,18 @@ export class Store {
     return this.editObservationData(version, data => createObservation(data.materialObservation, input, new Date().toISOString()));
   }
 
-  async updateObservation(id: string, patch: ObservationUpdate, version: EditorVersion): Promise<boolean> {
+  async updateObservation(id: string, patch: ObservationUpdate, version: EditorVersion, bases?: readonly Basis[]): Promise<boolean> {
     return Boolean(await this.editObservationData(version, data => {
-      editObservation(data.materialObservation, id, patch, new Date().toISOString());
+      const now = new Date().toISOString();
+      editObservation(data.materialObservation, id, patch, now);
+      // Existing edges are edited in place. Removing one requires the dedicated impact preview.
+      const seen = new Set<string>();
+      for (const basis of bases ?? []) {
+        check(!seen.has(basis.id), "观察依据重复。");
+        seen.add(basis.id);
+        if (findBasis(data.materialObservation, id, basis)) editBasis(data.materialObservation, id, basis, now, false);
+        else addObservationBasis(data, id, basis, undefined, now);
+      }
       return true;
     }));
   }
@@ -555,13 +565,7 @@ export class Store {
       check(this.hasResearchBasis(analysis.materialIds, observationIds)
         || equalJSON(this.observations().observationsForResearch(analysisId), observationIds),
       "研究至少需要一份有效直接材料，或一条可追溯至现存材料的观察。");
-      const layer = data.materialObservation;
-      const former = new Map(layer.researchObservations.filter(row => row.analysisId === analysisId)
-        .map(row => [row.observationId, row]));
-      layer.researchObservations = layer.researchObservations.filter(row => row.analysisId !== analysisId);
-      for (const observationId of observationIds) {
-        layer.researchObservations.push(former.get(observationId) ?? { analysisId, observationId });
-      }
+      this.replaceResearchLinks(data, analysisId, observationIds);
       return true;
     }));
   }
@@ -664,11 +668,23 @@ export class Store {
       .filter((m): m is Material => !!m);
   }
 
+  private replaceResearchLinks(candidate: AppData, analysisId: string, observationIds: readonly string[]) {
+    const layer = candidate.materialObservation;
+    const previous = new Map(layer.researchObservations.filter(row => row.analysisId === analysisId)
+      .map(row => [row.observationId, row]));
+    layer.researchObservations = layer.researchObservations.filter(row => row.analysisId !== analysisId);
+    for (const observationId of observationIds) {
+      layer.researchObservations.push(previous.get(observationId) ?? { analysisId, observationId });
+    }
+  }
+
   async addAnalysis(input: NewAnalysisInput): Promise<Analysis | undefined> {
     checkEvidenceMultiplicity(input.evidence);
     const candidate = this.draft();
     const data = candidate.library;
-    if (!input.materialIds.length) throw new Error("请至少选择一份相关材料。");
+    if (!this.hasResearchBasis(input.materialIds, input.observationIds ?? [])) {
+      throw new Error("请至少选择一份相关材料，或一条可追溯至现存材料的观察。");
+    }
     const person = data.people.find(
       (p) => p.id === input.subjectPersonId
     );
@@ -689,6 +705,7 @@ export class Store {
       updatedAt: now,
     };
     data.analyses.push(analysis);
+    this.replaceResearchLinks(candidate, analysis.id, input.observationIds ?? []);
 
     for (const mid of input.materialIds) {
       const material = data.materials.find((m) => m.id === mid);
@@ -708,8 +725,15 @@ export class Store {
     if (analysis.subjectPersonId !== null && input.subjectPersonId === null) {
       throw new Error("请保留有效的研究对象。");
     }
-    if (analysis.materialIds.length > 0 && input.materialIds?.length === 0) {
-      throw new Error("请至少保留一份相关材料。");
+    const former = this.observations().observationsForResearch(id);
+    const materials = input.materialIds ?? analysis.materialIds;
+    const observations = input.observationIds ?? former;
+    const changedBasis = !equalJSON(materials, analysis.materialIds) || !equalJSON(observations, former);
+    if (changedBasis && !materials.length && !this.hasResearchBasis(materials, observations)) {
+      throw new Error("请至少保留一份相关材料，或一条可追溯至现存材料的观察。");
+    }
+    if (input.observationIds !== undefined && !equalJSON(input.observationIds, former)) {
+      this.replaceResearchLinks(candidate, id, input.observationIds);
     }
     const now = new Date().toISOString();
 

@@ -13,8 +13,10 @@ export type ModalOptions = {
   danger?: boolean;
   onConfirm: (stillHere: () => boolean) => void | Promise<unknown>;
   onCancel?: () => void;
+  controls?: HTMLElement;
+  canConfirm?: () => boolean;
 } & (
-  | { operation: "delete" | "unlink" | "link"; targets: DraftDependency[] }
+  | { operation: "delete" | "unlink" | "link"; targets: DraftDependency[]; onStale?: () => void }
   | { operation: "import"; onStale: () => void }
 );
 
@@ -54,16 +56,23 @@ export function showModal(options: ModalOptions): () => void {
   );
   confirmBtn.addEventListener("click", () => {
     if (!origin.current() || !modal.open) { expire(); return; }
+    if (options.canConfirm && !options.canConfirm()) return;
     if (!dismiss(true)) return;
     if (!store.editorVersionMatches(baseline) || !store.editorStorageMatches()
         || targets.some(([table, id]) => !dependencyRecord(baseline.data, table, id))) {
       if (options.operation === "import") options.onStale();
-      else store.setError("操作冲突。资料已变更或目标已不可用，请核对后重新确认。");
+      else { store.setError("操作冲突。资料已变更或目标已不可用，请核对后重新确认。"); options.onStale?.(); }
       return;
     }
     void options.onConfirm(origin.sameVisit);
   });
   actions.appendChild(confirmBtn);
+  if (options.controls) {
+    modal.append(options.controls);
+    const sync = () => { confirmBtn.disabled = options.canConfirm ? !options.canConfirm() : false; };
+    options.controls.addEventListener("change", sync);
+    sync();
+  }
   modal.appendChild(actions);
   const close = openDialog(modal, cancelBtn, cancel);
   origin.signal.addEventListener("abort", expire, { once: true });

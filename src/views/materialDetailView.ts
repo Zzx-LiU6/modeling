@@ -1,3 +1,4 @@
+import { relatedObservationSection } from "../components/observationUI";
 import { materialSources } from "../core/materialSources";
 import { relationName, renderSourceFacts } from "../components/materialSources";
 import { store } from "../store";
@@ -178,7 +179,13 @@ export function renderMaterialDetail(
     }
   }
   analysisSection.classList.add("reading-aside");
-  content.append(el("div", { class: "detail-stack material-reading" }, [index, panel, sources, analysisSection]));
+  const ids = store.observations().usesOfMaterial(materialId).map(edge => edge.observationId);
+  const observationSection = relatedObservationSection(ids, "相关基础观察", [
+    el("a", { class: "btn", href: "#/observations/new?material=" + encodeURIComponent(materialId) }, ["＋ 创建基础观察"]),
+    el("a", { class: "btn", href: "#/observations/new?attach=" + encodeURIComponent(materialId) }, ["关联已有基础观察"]),
+  ]);
+  observationSection.classList.add("reading-aside");
+  content.append(el("div", { class: "detail-stack material-reading" }, [index, panel, sources, observationSection, analysisSection]));
   const label = () => state.focused ? "退出专注" : "专注阅读";
   const layout = renderLayout({
     title: material.title,

@@ -1,3 +1,4 @@
+import { materialTabs } from "../components/observationUI";
 import { formatFormation } from "../components/materialSources";
 import type { Material } from "../types/model";
 import { store } from "../store";
@@ -28,7 +29,7 @@ export function renderMaterialLibrary(container: HTMLElement): void {
   const newButton = el("button", { class: "btn btn-primary", type: "button" }, ["＋ 新建材料"]);
   newButton.onclick = () => navigate("/materials/new");
   const content = el("div", { class: "view-material-library" }, [
-    el("div", { class: "library-top" }, [newButton]),
+    materialTabs("materials"), el("div", { class: "library-top" }, [newButton]),
     renderLibrary<Material>({
       items: data.materials, searchLabel: "搜索标题、正文、来源、人物或标签",
       sort: [

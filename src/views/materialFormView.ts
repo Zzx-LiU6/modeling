@@ -94,7 +94,7 @@ export function renderMaterialForm(container: HTMLElement, options: MaterialForm
   container.append(renderLayout({ title: editing ? "编辑材料" : "新建材料", content: form, showBack: true, backTo }));
 }
 
-function personPicker(initial: string[]) {
+export function personPicker(initial: readonly string[]) {
   const selected = new Set(initial);
   const search = el("input", { type: "search", id: "material-people-search", class: "search-input",
     placeholder: "姓名或人物类型" });

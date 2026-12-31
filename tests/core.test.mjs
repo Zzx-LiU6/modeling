@@ -990,3 +990,73 @@ test('Batch 3 source link display label alone preserves review status, while a c
   }));
   assert.equal(s.observations().summary(id).needsReview, true);
 });
+
+test('Batch 4 saves observation-only and mixed research atomically without copying or scoring evidence', async () => {
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const { d } = await diamond(s);
+  const input = { subjectPersonId: 'p', materialIds: [], observationIds: [d], traits: [], evidence: [] };
+  const write = localStorage.setItem;
+  let writes = 0;
+  localStorage.setItem = (slot, value) => { if (slot === key) writes++; write(slot, value); };
+  const study = await s.addAnalysis(input);
+  assert.equal(writes, 1);
+  assert.deepEqual(study.materialIds, []);
+  assert.deepEqual(study.evidence, []);
+  assert.deepEqual(JSON.parse(entries.get(key)).materialObservation.researchObservations,
+    [{ analysisId: study.id, observationId: d }]);
+  assert.ok(await s.updateAnalysis(study.id, { title: '混合', materialIds: ['m2'], observationIds: [d] }));
+  assert.equal(writes, 2);
+  assert.deepEqual(s.getAnalysis(study.id).materialIds, ['m2']);
+  assert.deepEqual(s.getAnalysis(study.id).evidence, []);
+  assert.ok(await s.updateAnalysis(study.id, { observationIds: [] }));
+  assert.equal(writes, 3);
+  assert.deepEqual(s.observations().observationsForResearch(study.id), []);
+});
+
+test('Batch 4 missing, dangling, duplicate and interrupted selections never save half a study', async () => {
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const { a } = await diamond(s);
+  const lost = await observation(s, '失去依据', 'primary', [basisMaterial('m2')]);
+  assert.ok(await s.confirmObservationChange(s.previewObservationChange({
+    kind: 'unlinkBasis', id: lost, basis: basisMaterial('m2'),
+  })));
+  const input = { subjectPersonId: 'p', materialIds: [], traits: [], evidence: [] };
+  const before = entries.get(key);
+  await assert.rejects(() => s.addAnalysis({ ...input, observationIds: [lost] }), /可追溯/);
+  assert.equal(await s.addAnalysis({ ...input, observationIds: [a, 'missing'] }), undefined);
+  assert.equal(await s.addAnalysis({ ...input, observationIds: [a, a] }), undefined);
+  const write = localStorage.setItem;
+  localStorage.setItem = () => { throw Error('quota'); };
+  assert.equal(await s.addAnalysis({ ...input, observationIds: [a, lost] }), undefined);
+  assert.equal(await s.updateAnalysis('r', { title: '部分事务', observationIds: [a] }), false);
+  assert.equal(entries.get(key), before);
+  assert.deepEqual(s.observations().observationsForResearch('r'), []);
+  localStorage.setItem = write;
+  const created = await s.addAnalysis({ ...input, observationIds: [a, lost] });
+  assert.deepEqual(s.observations().observationsForResearch(created.id), [a, lost]);
+});
+
+test('Batch 4 edits observation fields and locators in one write, retaining explicit unlink protection', async () => {
+  entries.set(key, JSON.stringify(twoMaterials()));
+  const s = new Store();
+  const id = await observation(s, '初始', 'primary', [basisMaterial('m', '原位置')]);
+  assert.ok(await s.updateObservation(id, { description: '更新' }, s.editorVersion(),
+    [basisMaterial('m', '新位置'), basisMaterial('m2', '第二条')]));
+  const saved = entries.get(key);
+  assert.equal(s.observations().get(id).description, '更新');
+  assert.deepEqual(s.observations().directMaterials(id).map(row => row.locator), ['新位置', '第二条']);
+  assert.equal(await s.updateObservation(id, { title: '非法' }, s.editorVersion(), [basisObservation('missing')]), false);
+  assert.equal(entries.get(key), saved);
+  assert.ok(await s.updateObservation(id, { title: '改标题' }, s.editorVersion(), []));
+  assert.equal(s.observations().directMaterials(id).length, 2);
+});
+
+test('Batch 4 observation hash routes retain encoded IDs and reject malformed routes', () => {
+  assert.deepEqual(parseHash('#/observations'), { name: 'observations' });
+  assert.deepEqual(parseHash('#/observations/a%2Fb'), { name: 'observationDetail', observationId: 'a/b' });
+  assert.equal(parseHash('#/observations/a/edit?convert=1').convert, true);
+  assert.equal(parseHash('#/observations/%').name, 'observationNotFound');
+  assert.equal(parseHash('#/observations/new/edit').name, 'observationNotFound');
+});

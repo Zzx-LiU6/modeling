@@ -35,6 +35,7 @@ function navigation() {
   const active = {
     home: "/", people: "/people", personDetail: "/people", editPerson: "/people", newPerson: "/people",
     functionDetail: "/people", materials: "/materials", newMaterial: "/materials", editMaterial: "/materials",
+    observations: "/materials", newObservation: "/materials", observationDetail: "/materials", editObservation: "/materials", observationNotFound: "/materials",
     materialDetail: "/materials", addAnalysis: "/research", researchLibrary: "/research", newResearch: "/research",
     researchDetail: "/research", editResearch: "/research", addMaterialsToResearch: "/research",
     search: "/search", data: "/data", more: "/more", howItWorks: "/how-it-works", notFound: "",
@@ -110,6 +111,6 @@ export function renderLayout(options: LayoutOptions): HTMLElement {
   root.appendChild(main);
 
   const editing = ["newPerson", "editPerson", "newMaterial", "editMaterial",
-    "newResearch", "editResearch", "addAnalysis", "addMaterialsToResearch"].includes(route);
+    "newResearch", "editResearch", "addAnalysis", "addMaterialsToResearch", "newObservation", "editObservation"].includes(route);
   return el("div", { class: editing ? "archive-shell archive-edit-mode" : "archive-shell" }, [navigation(), root]);
 }

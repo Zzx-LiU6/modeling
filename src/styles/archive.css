@@ -514,3 +514,25 @@ dialog .data-messages { position: static; max-height: none; overflow: visible; m
 .source-links { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
 .source-facts dd, .source-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .source-detail h4 { margin-block: 1rem .5rem; }
+
+.archive-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.archive-tabs [aria-current="page"] { background: var(--green, #315a49); color: #fff; }
+.observation-list { display: grid; gap: .65rem; padding: 0; list-style: none; }
+.observation-row h3, .observation-text, .observation-links, .observation-basis-field { overflow-wrap: anywhere; }
+.observation-text { white-space: pre-wrap; }
+.observation-edge, .observation-basis-field { padding: .65rem 0; }
+.observation-row-meta, .observation-status { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.observation-row-meta { justify-content: space-between; }
+.observation-status { display: inline-flex; vertical-align: middle; }
+.observation-status [data-integrity="missing"], .observation-review { color: #805013; }
+.observation-links li { margin: .35rem 0; }
+.observation-links .observation-status { margin-inline-start: .4rem; }
+.observation-selected { display: flex; flex-wrap: wrap; gap: .5rem; }
+.observation-detail details > summary, .observation-form details > summary { cursor: pointer; }
+.observation-detail details[open] > summary, .observation-form details[open] > summary { margin-bottom: .5rem; }
+.observation-authorizations { min-inline-size: 0; padding: .65rem; }
+.observation-authorizations label { display: flex; align-items: flex-start; padding: .4rem 0; gap: .5rem; overflow-wrap: anywhere; }
+.observation-basis-selector, .observation-picker-result, .observation-row { min-width: 0; }
+@media (max-width: 640px) {
+  .observation-detail .editor-inline-actions a, .observation-detail .editor-inline-actions button { min-height: 44px; }
+}

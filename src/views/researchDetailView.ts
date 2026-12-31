@@ -1,3 +1,4 @@
+import { relatedObservationSection } from "../components/observationUI";
 import { store } from "../store";
 import { navigate } from "../router";
 import { el, clear } from "../utils/dom";
@@ -190,6 +191,8 @@ export function renderResearchDetail(
   );
   matSection.appendChild(addMatBtn);
   primary.appendChild(matSection);
+  const observations = store.observations().observationsForResearch(analysisId);
+  if (observations.length) primary.append(relatedObservationSection(observations, "引用观察"));
 
   /* 引用片段 */
   if (analysis.excerpt) {

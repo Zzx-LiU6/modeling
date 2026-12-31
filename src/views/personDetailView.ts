@@ -1,3 +1,4 @@
+import { relatedObservationSection } from "../components/observationUI";
 import { refreshView, viewState } from "../navigation";
 import { store } from "../store";
 import { navigate } from "../router";
@@ -209,6 +210,7 @@ export function renderPersonDetail(
   /* ------- 人物判断 ------- */
   const facts = el("aside", { class: "detail-stack", "aria-label": "人物资料与概览" }, [
     el("section", { class: "archive-panel" }, [el("h3", {}, ["档案概览"]), statsSection]), basicSection,
+    relatedObservationSection(store.observations().observationsForPerson(personId)),
   ]);
   const overviewBody = el("div", { class: "detail-stack" }, [researchSection, renderTraitSection(personAnalyses)]);
   overview.replaceChildren(el("div", { class: "detail-columns" }, [overviewBody, facts]));

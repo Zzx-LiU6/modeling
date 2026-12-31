@@ -1,3 +1,6 @@
+import { renderObservationDetail } from "./views/observationDetailView";
+import { renderObservationForm } from "./views/observationFormView";
+import { renderObservationLibrary } from "./views/observationLibraryView";
 import "./styles/base.css";
 import "./styles/layout.css";
 import "./styles/components.css";
@@ -82,6 +85,11 @@ function render(route: Route): void {
     case "functionDetail":
       renderFunctionDetail(app!, route.personId, route.fn);
       break;
+    case "observations": renderObservationLibrary(app!); break;
+    case "newObservation": renderObservationForm(app!, { materialId: route.materialId, attach: route.attach }); break;
+    case "editObservation": renderObservationForm(app!, { id: route.observationId, convert: route.convert, repair: route.repair, relation: route.relation }); break;
+    case "observationDetail": renderObservationDetail(app!, route.observationId); break;
+    case "observationNotFound": renderObservationDetail(app!, ""); break;
     case "materials":
       renderMaterialLibrary(app!);
       break;
@@ -123,7 +131,8 @@ const data = store.getData();
 const hasAnyData =
   data.people.length > 0 ||
   data.materials.length > 0 ||
-  data.analyses.length > 0;
+  data.analyses.length > 0 ||
+  store.editorVersion().data.materialObservation.observations.length > 0;
 
 if ("data" in store.startup && !isOnboarded() && !hasAnyData) {
   showWelcomeModal({

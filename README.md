@@ -18,9 +18,10 @@ Noema 是以人物研究为中心的个人研究工作台。你可以从一段�
 | --- | --- |
 | **Person** | Keep a profile and review its linked materials, studies and accumulated observations. |
 | **Material** | Keep original speech, actions or other source notes with dates, sources, tags and related people. Materials can be recorded before you know what they mean. |
-| **Research** | Select a person and one or more materials, then write notes, add optional characteristics, or record theory-based evidence. |
+| **Observation** | Record a user-written observation, supported by one or more original materials or derived from other observations. Track missing basis, review flags and manual duplicate hints. |
+| **Research** | Select a person and cite materials, observations, or both. Add notes, optional characteristics and manually recorded Jungian evidence. |
 
-Start in any of the three libraries. Add materials from a person profile or start a study from a material. Preview sources inside the editor, search across the workspace, and keep an unsaved draft while navigating. The **Data management** page offers backup import, export and recovery.
+Find original materials and observation records under the two views in the Materials Library. Add materials from a person profile or start a study from a material. Preview sources inside the editor, search across the workspace, and keep an unsaved draft while navigating. The **Data management** page offers backup import, export and recovery.
 
 ### Optional Jungian framework
 
@@ -36,7 +37,7 @@ Keep offline exports. Browser storage depends on the device, profile and site or
 
 TypeScript, browser DOM APIs and CSS, built with Vite. Unit and storage tests use Node's test runner. Browser flows use Playwright with Chromium.
 
-Use the development branch for Noema. The repository's default `main` branch is the legacy Cognitive Model site. Until V2.1 is pushed, a fresh clone obtains the published development-branch version.
+V2.2 is a local candidate on `feat/v2.2-material-observation`, based on the archived development line. The checkout below shows the published base. To verify the V2.2 candidate, use the local feature checkout.
 
 ```bash
 git clone --branch feat/r3-workspace-layout --single-branch https://github.com/Zzx-LiU6/modeling.git
@@ -59,15 +60,13 @@ src/styles/         Interface and responsive styling
 tests/              Node tests and Playwright Chromium flows
 ```
 
-The V2.1 acceptance run passed `npm run typecheck`, `npm run build`, `npm test` (30 tests), and `npm run test:e2e` (89 Chromium flows). Browser tests require Python, Playwright and Chromium.
+Run `npm run typecheck`, `npm run build` and `npm test`. Run `npm run test:e2e` and `python3 tests/batch1_flows.py` through `python3 tests/batch4_flows.py` serially. Browser tests require Python, Playwright and Chromium.
 
 ## Status and limitations
 
-The online address serves the V2.0 line. The V2.1 changes described here are development work and have not been deployed as part of this update. Manual excerpts have no exact source offsets, drafts stay in the current document session, and records are saved per browser origin. See [the changelog](CHANGELOG.md) and [maintenance notes](MAINTENANCE.md) for deployment boundaries and deferred work.
+The V2.2 candidate awaits independent acceptance and release approval. The online address is a separate deployment. Its current SHA must be verified before release. V2.2 does not include Big Five scoring. Manual locations are user-written labels, and session drafts last for the current browser document.
 
-## Screenshots
-
-Screenshots will be added after a verified capture. [Explore the deployed workspace](https://noemary.pages.dev/).
+The v8 archive uses a separate storage key. When opening a v7 library, export a copy, review the migration preview, and explicitly authorize the upgrade. Older clients may continue to write their own v7 library; those edits do not sync to v8. The in-app **使用指南** describes the workflows. See [CHANGELOG.md](CHANGELOG.md) and [MAINTENANCE.md](MAINTENANCE.md) for change and verification details.
 
 ## License
 

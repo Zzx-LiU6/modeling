@@ -11,6 +11,11 @@ export type Route =
   | { name: "newResearch"; personId?: string; evidence?: string }
   | { name: "functionDetail"; personId: string; fn: string }
   | { name: "materials" }
+  | { name: "observations" }
+  | { name: "newObservation"; materialId?: string; attach?: string }
+  | { name: "observationDetail"; observationId: string }
+  | { name: "editObservation"; observationId: string; convert: boolean; repair?: string; relation?: string }
+  | { name: "observationNotFound" }
   | { name: "researchLibrary" }
   | { name: "newMaterial"; personId?: string }
   | { name: "editMaterial"; materialId: string }
@@ -25,7 +30,7 @@ export function parseHash(hash: string): Route {
   try {
     return parsePath(hash);
   } catch (err) {
-    if (err instanceof URIError) return { name: "notFound" };
+    if (err instanceof URIError) return { name: hash.startsWith("#/observations/") ? "observationNotFound" : "notFound" };
     throw err;
   }
 }
@@ -65,6 +70,16 @@ function parsePath(hash: string): Route {
         fn: decodeURIComponent(parts[3]),
       };
     }
+  }
+
+  if (parts[0] === "observations") {
+    if (parts.length === 1) return { name: "observations" };
+    if (parts.length === 2 && parts[1] === "new") return { name: "newObservation", materialId: query.get("material") ?? undefined, attach: query.get("attach") ?? undefined };
+    if (parts[1] === "new") return { name: "observationNotFound" };
+    const observationId = decodeURIComponent(parts[1]);
+    if (parts.length === 2) return { name: "observationDetail", observationId };
+    if (parts.length === 3 && parts[2] === "edit") return { name: "editObservation", observationId, convert: query.get("convert") === "1", repair: query.get("repair") ?? undefined, relation: query.get("relation") ?? undefined };
+    return { name: "observationNotFound" };
   }
 
   if (parts[0] === "materials") {

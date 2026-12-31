@@ -1,5 +1,13 @@
 # Noema Changelog
 
+## V2.2 · Local release candidate, pending independent acceptance
+
+- Added v8 storage with explicit v7 migration, byte-preserving recovery copies, validated replacement and an isolated v8 key.
+- Added optional material provenance, named safe external links, flexible formation dates and source relationships.
+- Added primary and derived observations, evidence tracing, explicit missing basis, per-edge review and manually marked duplicate hints.
+- Added Materials Library views, observation editors and detail pages, material and person entry points, and atomic research saves with material and observation references.
+- Kept Jungian calculation and evidence entry behavior. Big Five scoring remains outside V2.2.
+
 ## V2.1 · Development, pending deployment
 
 - **UX-23 and UX-24** — Compact eight-function cards, paired Se/Si, Ne/Ni, Te/Ti and Fe/Fi, with Chinese function names. Two columns on wider screens and one on narrow screens. Details links, ratings and counts remain available.
