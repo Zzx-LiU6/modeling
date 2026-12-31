@@ -107,6 +107,7 @@ class BatchTwo(unittest.TestCase):
             for label, value in fields.items():
                 p.get_by_label(label).fill(value)
             click(p, '保存')
+            expect(p.get_by_role('button', name='编辑材料', exact=True)).to_be_visible()
             p.reload()
             self.assertEqual(json.loads(raw(p))['materialObservation']['materialProvenance'][0].get('formedAt'), result)
         click(p, '编辑材料')
