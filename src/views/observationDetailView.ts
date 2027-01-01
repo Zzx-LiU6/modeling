@@ -1,6 +1,7 @@
 import { store } from "../store";
 import { clear, el } from "../utils/dom";
 import { navigate } from "../router";
+import { pageContext } from "../navigation";
 import { renderLayout } from "../components/layout";
 import { contentLabels, formationLabels, observationLink, observationPath, observationStatus } from "../components/observationUI";
 import { confirmObservationAction } from "../components/observationConfirmation";
@@ -140,8 +141,11 @@ export function renderObservationDetail(container: HTMLElement, id: string) {
     el("div", { class: "editor-inline-actions" }, [
       action("转换形成方式", path + "/edit?convert=1"),
       button("删除观察", async () => {
+        const origin = pageContext();
         const preview = store.previewObservationChange({ kind: "deleteObservation", id });
-        if (preview && await confirmObservationAction("确认删除观察", preview, [["observations", id]], "删除观察")) navigate("/observations");
+        if (!preview || !await confirmObservationAction("确认删除观察", preview, [["observations", id]], "删除观察")) return;
+        if (origin.sameVisit()) navigate("/observations");
+        else store.setSuccess(`已保存。已删除观察《${row.title}》。`);
       }),
     ]),
   ]);

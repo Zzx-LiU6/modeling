@@ -36,6 +36,7 @@ class BatchFour(unittest.TestCase):
     setUp = Flows.setUp
     tearDown = Flows.tearDown
     page = Flows.page
+    hold_next_lock = Flows.hold_next_lock
     delay_r01_travel = Flows.delay_r01_travel
     prepare_r01_paste = Flows.prepare_r01_paste
     attempt_r01_paste = Flows.attempt_r01_paste
@@ -206,6 +207,23 @@ class BatchFour(unittest.TestCase):
         data = json.loads(raw(p))
         self.assertEqual(data['materialObservation']['observations'][0]['basisGaps'][0]['cause'], 'unlinked')
         self.assertTrue(any(m['id'] == 'm1' for m in data['library']['materials']))
+
+    def test_delayed_delete_preserves_navigation_and_next_draft(self):
+        p = self.page(fixture(), '/observations/lost')
+        self.hold_next_lock(p)
+        p.get_by_text('高级操作', exact=True).click()
+        click(p, '删除观察')
+        p.get_by_role('dialog', name='确认删除观察').get_by_role('button', name='删除观察').click()
+        p.wait_for_function('typeof window.releaseLock === "function"')
+        p.goto(self.url + '#/observations/new')
+        p.fill('#observation-title', '写入等待期间开始的观察')
+        p.evaluate('window.releaseLock()')
+        p.wait_for_function("""() => !JSON.parse(localStorage.getItem('cognitive-model:data:v8'))
+            .materialObservation.observations.some(row => row.id === 'lost')""")
+        expect(p.locator('#app-notice')).to_contain_text('已删除观察《无材料的历史观察》')
+        expect(p).to_have_url(self.url + '#/observations/new')
+        expect(p.locator('#observation-title')).to_have_value('写入等待期间开始的观察')
+        expect(p.get_by_role('dialog')).to_have_count(0)
 
     def test_observation_editor_freezes_during_r01_history_wait(self):
         p = self.page(fixture(), '/observations')
