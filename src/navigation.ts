@@ -219,7 +219,7 @@ function open(path: string, replace = false, primary = false, draft?: Draft, sou
     draft.owner = page.id;
     page.draftId = draft.editor.id;
   }
-  if (isMaterialLibrary(path)) {
+  if (!primary && old.path !== path && isMaterialLibrary(old.path) && isMaterialLibrary(path)) {
     const saved = materialLibraryVisits.get(path);
     if (saved) Object.assign(page, { ...saved, state: structuredClone(saved.state) });
   }
