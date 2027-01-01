@@ -170,7 +170,7 @@ function relatedMaterialPicker(materials: readonly Material[], initial?: string)
   endpoint.control.onchange = () => { chosen = endpoint.control.value; draw(); };
   draw();
   return { read: () => chosen, node: el("div", {}, [
-    labeled("搜索关联材料", input), endpoint.node,
+    labeled("搜索来源材料", input), endpoint.node,
     el("div", { class: "picker-pages" }, [previous, status, next]), context,
   ]) };
 }
