@@ -100,7 +100,7 @@ export function renderResearchForm(container: HTMLElement, options: ResearchForm
   const originalObservations = editing ? store.observations().observationsForResearch(editing.id) : [];
   const observationIds = new Set<string>(originalObservations);
   const observationSummary = el("summary", {}, [`选择观察 · 已选 ${observationIds.size} 条`]);
-  const observationDetails = el("details", { class: "research-picker-details" }, [observationSummary]);
+  const observationDetails = el("details", { class: "observation-picker-details" }, [observationSummary]);
   function mountObservations() {
     if (observationDetails.childElementCount !== 1) return;
     const picker = observationPicker({ selected: observationIds, onChange: () => {
