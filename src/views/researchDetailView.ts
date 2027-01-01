@@ -259,11 +259,14 @@ export function renderResearchDetail(
     analysis.traits.length > 0 ||
     analysis.evidence.length > 0;
   if (!hasAnyContent) {
-    primary.appendChild(
-      el("p", { class: "research-detail-hint" }, [
-        "这是你先把材料放在一起的记录。之后可以随时点「编辑研究」补充想法、观察或判断。",
-      ])
-    );
+    const references = [
+      ...(analysis.materialIds.length ? ["直接材料"] : []),
+      ...(observations.length ? ["观察引用"] : []),
+    ];
+    primary.appendChild(el("p", { class: "research-detail-hint" }, [
+      references.length ? `已保存${references.join("和")}，尚未记录认知功能证据。` : "此研究尚无来源关联或认知功能证据。",
+      "可在「编辑研究」中补充笔记或判断。",
+    ]));
   }
 
   /* 时间 */

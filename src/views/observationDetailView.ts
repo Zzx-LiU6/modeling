@@ -7,6 +7,7 @@ import { contentLabels, formationLabels, observationLink, observationPath, obser
 import { confirmObservationAction } from "../components/observationConfirmation";
 import { formatFormation } from "../components/materialSources";
 import { showModal } from "../components/modal";
+import { isRoutableGapId } from "../core/v8";
 import type { Basis } from "../core/observationMutations";
 import { missingObservation } from "./observationFormView";
 
@@ -74,16 +75,21 @@ export function renderObservationDetail(container: HTMLElement, id: string) {
     ...observationEdges.map(edge => basisRow({ kind: "observation", id: edge.toObservationId }, observationLink(edge.toObservationId), edge.note, edge.needsReview)),
   ]), action(row.formation === "primary" ? "添加材料依据或修改定位" : "添加依据观察或修改备注", path + "/edit"));
   if (row.basisGaps?.length) {
-    directly.append(el("h3", {}, ["直接依据缺口"]), list(row.basisGaps.map(gap => el("div", {}, [
-      el("p", {}, [(gap.cause === "targetDeleted" ? "依据已删除" : "已解除依据") + " · " + gap.recordedAt.slice(0, 10)]),
-      el("div", { class: "editor-inline-actions" }, [
-        action("修复此缺口", path + "/edit?repair=" + encodeURIComponent(gap.gapId)),
-        ...(graph.hasUsableBasis(id) ? [button("缩小依据范围", async () => {
-          const preview = store.previewObservationChange({ kind: "closeGap", id, gapId: gap.gapId });
-          if (preview) await confirmObservationAction("确认缩小依据范围", preview, [["observations", id]], "确认缩小范围");
-        })] : []),
-      ]),
-    ]))));
+    directly.append(el("h3", {}, ["直接依据缺口"]), list(row.basisGaps.map(gap => {
+      if (!isRoutableGapId(gap.gapId)) {
+        return el("p", { class: "hint" }, ["此缺口的标识无法生成修复链接。请核对原始备份。"]);
+      }
+      return el("div", {}, [
+        el("p", {}, [(gap.cause === "targetDeleted" ? "依据已删除" : "已解除依据") + " · " + gap.recordedAt.slice(0, 10)]),
+        el("div", { class: "editor-inline-actions" }, [
+          action("修复此缺口", path + "/edit?repair=" + encodeURIComponent(gap.gapId)),
+          ...(graph.hasUsableBasis(id) ? [button("缩小依据范围", async () => {
+            const preview = store.previewObservationChange({ kind: "closeGap", id, gapId: gap.gapId });
+            if (preview) await confirmObservationAction("确认缩小依据范围", preview, [["observations", id]], "确认缩小范围");
+          })] : []),
+        ]),
+      ]);
+    })));
   }
 
   const trace = el("details", { class: "archive-panel observation-trace" }, [el("summary", {}, ["展开底层材料追溯"])]);

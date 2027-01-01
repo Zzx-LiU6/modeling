@@ -1060,3 +1060,19 @@ test('Batch 4 observation hash routes retain encoded IDs and reject malformed ro
   assert.equal(parseHash('#/observations/%').name, 'observationNotFound');
   assert.equal(parseHash('#/observations/new/edit').name, 'observationNotFound');
 });
+
+test('RC04 rejects unroutable gap IDs and preserves legal IDs through backup and repair routing', () => {
+  const data = graphFixture();
+  const gap = data.materialObservation.observations[2].basisGaps[0];
+  for (const malformed of ['\ud800', 'id\udfff']) {
+    gap.gapId = malformed;
+    assert.match(validateAppData(JSON.parse(JSON.stringify(data))).errors[0], /gapId.*无效 Unicode/);
+  }
+  for (const legal of ['历史缺口😀 /?#%&=', '内部\n换行', 'x'.repeat(200)]) {
+    gap.gapId = legal;
+    const validated = validateAppData(data);
+    assert.deepEqual(validated.errors, []);
+    assert.equal(JSON.parse(exportAppData(validated.data)).materialObservation.observations[2].basisGaps[0].gapId, legal);
+    assert.equal(parseHash('#/observations/lost/edit?repair=' + encodeURIComponent(legal)).repair, legal);
+  }
+});

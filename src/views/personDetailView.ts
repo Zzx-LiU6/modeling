@@ -106,6 +106,20 @@ export function renderPersonDetail(
         `${rCount} 条研究会保留，但变成「原人物已删除」状态。`
       );
     }
+    const graph = store.observations();
+    const linked = graph.observationsForPerson(personId);
+    const downstream = graph.affectedBy(linked.flatMap(id => graph.directDependents(id).map(edge => edge.fromObservationId)));
+    if (linked.length) {
+      extraParts.push(`将解除 ${linked.length} 条观察人物关联，观察保留。`,
+        linked.map(id => `《${graph.get(id)?.title ?? id}》`).join("、"));
+    }
+    if (downstream.observationIds.size) {
+      extraParts.push(`${downstream.observationIds.size} 条下游综合观察将显示待复核，原依据关系保留。`);
+    }
+    if (downstream.researchIds.size) {
+      extraParts.push(`${downstream.researchIds.size} 条引用这些下游观察的研究会保留，并显示观察复核提示。`);
+    }
+    extraParts.push("材料、观察及研究均保留。");
     const extra = extraParts.length ? "\n" + extraParts.join(" ") : "";
     showModal({
       title: "删除人物",

@@ -3,6 +3,7 @@ import { pageContext, type DraftDependency } from "../navigation";
 import { showModal } from "./modal";
 import { integrityLabels } from "./observationUI";
 import { el } from "../utils/dom";
+import { formatDateTime } from "../utils/date";
 
 export function confirmObservationAction(
   title: string, preview: ObservationChangePreview, targets: DraftDependency[], verb: string,
@@ -10,15 +11,34 @@ export function confirmObservationAction(
   const graph = store.observations();
   const observations = preview.observations.map(row =>
     "《" + row.title + "》 · " + (row.after ? integrityLabels[row.after.integrity] + (row.after.needsReview ? "、待复核" : "") : "将删除"));
-  const studies = preview.researchIds.map(id => "《" + (store.getAnalysis(id)?.title || "未命名研究") + "》");
+  const studies = preview.researchIds.map(id => ({ id, row: store.getAnalysis(id) }));
+  const titleCounts = new Map<string, number>();
+  const titleOf = (row: ReturnType<typeof store.getAnalysis>) => row?.title || "未命名研究";
+  for (const { row } of studies) {
+    const title = titleOf(row);
+    titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+  }
+  const descriptions = new Map(studies.map(({ id, row }) => {
+    const title = titleOf(row);
+    const context = (titleCounts.get(title) ?? 0) > 1 && row
+      ? ` · ${row.subjectLabel} · 更新 ${formatDateTime(row.updatedAt)}` : "";
+    return [id, `《${title}》${context}`] as const;
+  }));
+  const descriptionCounts = new Map<string, number>();
+  for (const label of descriptions.values()) descriptionCounts.set(label, (descriptionCounts.get(label) ?? 0) + 1);
+  const researchLabel = (id: string) => {
+    const label = descriptions.get(id) ?? "《未命名研究》";
+    return (descriptionCounts.get(label) ?? 0) > 1 ? `${label} · 记录 ID ${id}` : label;
+  };
   const former = [
     ...preview.previousMaterials.map(edge => (store.getMaterial(edge.materialId)?.title ?? edge.materialId) + (edge.locator ? " · " + edge.locator : "")),
     ...preview.previousDerivations.map(edge => graph.get(edge.toObservationId)?.title ?? edge.toObservationId),
   ];
   const required = preview.requiredUnlinks.map(ref => {
-    const name = ref.kind === "research" ? store.getAnalysis(ref.id)?.title || "未命名研究" : graph.get(ref.id)?.title || ref.id;
-    const input = el("input", { type: "checkbox" });
-    return { ref, input, label: el("label", {}, [input, `允许解除${ref.kind === "research" ? "研究引用" : "归纳依赖"}《${name}》`]) };
+    const label = ref.kind === "research" ? `研究引用${researchLabel(ref.id)}`
+      : `归纳依赖《${graph.get(ref.id)?.title || ref.id}》`;
+    const input = el("input", { type: "checkbox", value: ref.id });
+    return { ref, input, label: el("label", {}, [input, "允许解除" + label]) };
   });
   const controls = required.length ? el("fieldset", { class: "observation-authorizations" }, [
     el("legend", {}, ["逐项授权解绑"]), ...required.map(row => row.label),
@@ -27,7 +47,7 @@ export function confirmObservationAction(
     ...(former.length ? ["原直接依据：" + former.join("；")] : []),
     ...(preview.previousGaps.length ? [`当前直接缺口 ${preview.previousGaps.length} 条。`] : []),
     ...(observations.length ? ["受影响的观察：", ...observations] : []),
-    ...(studies.length ? ["受影响的研究：" + studies.join("、")] : []),
+    ...(studies.length ? ["受影响的研究：" + studies.map(({ id }) => researchLabel(id)).join("、")] : []),
   ].join("\n");
   const origin = pageContext();
   return new Promise(resolve => {

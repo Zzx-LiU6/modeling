@@ -9,6 +9,11 @@ import { check, entity, list, optional, record, rows, text, validateLibrary } fr
 type Row = Record<string, unknown>;
 type Edge = readonly [from: string, to: string];
 
+// Unpaired UTF-16 surrogates cannot round-trip through a repair URL.
+export function isRoutableGapId(id: string): boolean {
+  return !/[\uD800-\uDFFF]/u.test(id);
+}
+
 function choice(value: unknown, values: readonly string[], path: string) {
   check(values.some(item => item === value), path + " 枚举值无效。");
 }
@@ -178,6 +183,7 @@ export function assertCurrent(input: unknown): asserts input is AppData {
       const field = `${path}.basisGaps[${j}]`;
       const gapId = text(gap.gapId, field + ".gapId");
       check(gapId === gapId.trim(), field + ".gapId 含首尾空白。");
+      check(isRoutableGapId(gapId), field + ".gapId 包含无效 Unicode 字符，无法生成缺口修复链接。");
       unique(gapIds, gapId, field + ".gapId");
       check(gap.basisKind === (row.formation === "primary" ? "material" : "observation"), field + ".basisKind 不符合形成方式。");
       choice(gap.cause, GAP_CAUSES, field + ".cause");

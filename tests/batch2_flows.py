@@ -83,6 +83,7 @@ class BatchTwo(unittest.TestCase):
         other = self.page(route='/data')
         upload(other, backup)
         click(other, '替换并导入')
+        expect(other.locator('#app-notice')).to_contain_text('导入成功')
         self.assertEqual(json.loads(raw(other)), json.loads(backup))
 
     def test_historical_values_time_variants_and_validation(self):
@@ -90,6 +91,7 @@ class BatchTwo(unittest.TestCase):
         data['library']['materials'][0].update(source='  旧来源\r\n原样  ', extra={'future': None})
         p = self.page(data, '/materials/m1/edit')
         click(p, '保存')
+        expect(p.get_by_role('button', name='编辑材料', exact=True)).to_be_visible()
         self.assertEqual(json.loads(raw(p))['library']['materials'][0], data['library']['materials'][0])
         variants = [
             ('unknown', {}, {'kind': 'unknown'}),
@@ -133,6 +135,7 @@ class BatchTwo(unittest.TestCase):
         p.get_by_text('来源与形成时间（可选）', exact=True).click()
         p.get_by_role('button', name='移除来源关系').click()
         click(p, '保存')
+        expect(p.get_by_role('button', name='编辑材料', exact=True)).to_be_visible()
         self.assertEqual(json.loads(raw(p))['materialObservation']['materialRelations'], [])
 
     def test_source_conflict_and_delete_confirmation(self):
@@ -149,6 +152,7 @@ class BatchTwo(unittest.TestCase):
         b.get_by_text('更多来源属性', exact=True).click()
         b.get_by_label('来源备注').fill('另一标签页已保存')
         click(b, '保存')
+        expect(b.get_by_role('button', name='编辑材料', exact=True)).to_be_visible()
         click(a, '保存')
         expect(a.get_by_role('alert')).to_contain_text('写入冲突')
         expect(a.get_by_label('来源备注')).to_have_value('保留我的草稿')
@@ -162,6 +166,7 @@ class BatchTwo(unittest.TestCase):
         click(b,'删除材料')
         expect(b.get_by_role('dialog')).to_contain_text('将解除 1 条来源关系')
         click(b,'删除')
+        expect(b).to_have_url(self.url + '#/materials')
         current = json.loads(raw(b))
         self.assertEqual([m['id'] for m in current['library']['materials']], ['m2'])
         self.assertEqual(current['materialObservation']['materialProvenance'], [])
