@@ -69,7 +69,8 @@ class ArchivePerformance(unittest.TestCase):
             result['materialPickerSearchMs'] = p.get_by_label('搜索材料').evaluate(
                 """input => { const t = performance.now(); input.value = '材料样本 0299';
                     input.dispatchEvent(new Event('input', {bubbles:true})); return performance.now()-t }""")
-            expect(p.locator('.material-picker .material-picker-row')).to_have_count(1)
+            material_picker = p.locator('.material-picker-wrap').filter(has=p.get_by_label('搜索材料', exact=True))
+            expect(material_picker.locator('.material-picker-row')).to_have_count(1)
             p.goto(self.url + '#/materials/m1/edit')
             p.get_by_text('来源与形成时间（可选）', exact=True).click()
             p.get_by_role('button', name='添加来源关系', exact=True).click()
